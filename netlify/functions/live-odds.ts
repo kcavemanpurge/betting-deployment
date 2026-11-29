@@ -53,7 +53,9 @@ export const eventMarkets = pgTable(
   },
   (table) => [
     index("idx_event_markets_event").on(table.eventId, table.marketKey),
-    unique("uq_event_market_line").on(table.eventId, table.marketKey, table.lineValue),
+    unique("uq_event_market_line")
+      .on(table.eventId, table.marketKey, table.lineValue)
+      .nullsNotDistinct(),
   ]
 );
 
