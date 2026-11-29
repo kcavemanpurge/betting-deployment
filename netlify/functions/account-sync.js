@@ -32,6 +32,17 @@ function getPool() {
   return pool;
 }
 
+function getHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return '';
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target && typeof v === 'string') {
+      return v.trim();
+    }
+  }
+  return '';
+}
+
 function buildUserId(email) {
   return `usr_${crypto.createHash('sha256').update(email.toLowerCase()).digest('hex').slice(0, 24)}`;
 }
@@ -49,10 +60,67 @@ function sanitizeProfile(row) {
   };
 }
 
-export async function handler(event) {
+function resolveCaller(context, headers, requestedEmail, requestedUserId) {
+  const identityUser = context?.clientContext?.user;
+  const authUserId =
+    typeof identityUser?.sub === 'string' && identityUser.sub.trim()
+      ? identityUser.sub.trim()
+      : typeof identityUser?.id === 'string' && identityUser.id.trim()
+        ? identityUser.id.trim()
+        : '';
+  const authEmail =
+    typeof identityUser?.email === 'string' && identityUser.email.trim()
+      ? identityUser.email.trim().toLowerCase()
+      : '';
+
+  const roles = Array.isArray(identityUser?.app_metadata?.roles)
+    ? identityUser.app_metadata.roles
+    : [];
+  const isPrivileged = roles.includes('admin');
+
+  const serviceSecret = process.env.ACCOUNT_SERVICE_KEY || process.env.SETTLEMENT_SERVICE_KEY || '';
+  const providedKey =
+    getHeader(headers, 'x-service-key') ||
+    getHeader(headers, 'x-settlement-key') ||
+    getHeader(headers, 'authorization').replace(/^Bearer\s+/i, '');
+
+  const hasValidServiceKey =
+    Boolean(serviceSecret) &&
+    Boolean(providedKey) &&
+    providedKey.length === serviceSecret.length &&
+    crypto.timingSafeEqual(Buffer.from(providedKey), Buffer.from(serviceSecret));
+
+  if (hasValidServiceKey || isPrivileged) {
+    const email = requestedEmail || authEmail;
+    const userId = requestedUserId || (email ? buildUserId(email) : authUserId);
+    return userId ? { userId, email, authorized: true } : { authorized: false };
+  }
+
+  if (!authUserId && !authEmail) {
+    return { authorized: false };
+  }
+
+  const canonicalId = authUserId || buildUserId(authEmail);
+  const canonicalEmail = authEmail || requestedEmail;
+
+  if (requestedUserId && requestedUserId !== canonicalId) {
+    return { authorized: false };
+  }
+  if (requestedEmail && authEmail && requestedEmail !== authEmail) {
+    return { authorized: false };
+  }
+
+  return {
+    userId: canonicalId,
+    email: canonicalEmail,
+    authorized: true,
+  };
+}
+
+export async function handler(event, context = {}) {
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-idempotency-key, x-service-key',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Content-Type': 'application/json',
   };
@@ -68,15 +136,15 @@ export async function handler(event) {
   ).trim();
 
   if (event.httpMethod === 'GET') {
-    const email = (event.queryStringParameters?.email || '').trim().toLowerCase();
-    const userId =
-      (event.queryStringParameters?.userId || '').trim() || (email ? buildUserId(email) : '');
+    const reqEmail = (event.queryStringParameters?.email || '').trim().toLowerCase();
+    const reqUserId = (event.queryStringParameters?.userId || '').trim();
+    const caller = resolveCaller(context, event.headers, reqEmail, reqUserId);
 
-    if (!userId) {
+    if (!caller.authorized) {
       return {
-        statusCode: 400,
+        statusCode: 401,
         headers: corsHeaders,
-        body: JSON.stringify({ ok: false, error: 'USER_ID_OR_EMAIL_REQUIRED' }),
+        body: JSON.stringify({ ok: false, error: 'UNAUTHORIZED_ACCOUNT_CALLER' }),
       };
     }
 
@@ -84,33 +152,28 @@ export async function handler(event) {
     try {
       const profileRes = await client.query(
         `SELECT user_id, email, full_name, kyc_hash, withdrawal_wallet, kyc_locked, metadata
-         FROM user_profiles WHERE user_id = $1`,
-        [userId]
+         FROM user_profiles
+         WHERE user_id = $1`,
+        [caller.userId]
       );
       const balRes = await client.query(
-        `SELECT promo_balance, profit_balance, daily_spend_used, spend_date
-         FROM user_balances WHERE user_id = $1`,
-        [userId]
+        `SELECT available_balance, updated_at
+         FROM user_balances
+         WHERE user_id = $1`,
+        [caller.userId]
       );
 
       const profile = sanitizeProfile(profileRes.rows[0] || null);
-      const bal = balRes.rows[0] || {
-        promo_balance: '0',
-        profit_balance: '0',
-        daily_spend_used: '0',
-        spend_date: new Date().toISOString().slice(0, 10),
-      };
+      const availableBalance = balRes.rows[0]?.available_balance ?? '0.0000';
 
       return {
         statusCode: 200,
         headers: corsHeaders,
         body: JSON.stringify({
           ok: true,
-          userId,
+          userId: caller.userId,
           profile,
-          promoBalance: Number(bal.promo_balance),
-          profitBalance: Number(bal.profit_balance),
-          dailySpendUsed: Number(bal.daily_spend_used),
+          availableBalance: String(availableBalance),
           settlementWallet,
         }),
       };
@@ -139,7 +202,7 @@ export async function handler(event) {
 
   try {
     const payload = JSON.parse(event.body || '{}');
-    const email = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
+    const reqEmail = typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '';
     const fullName = typeof payload.fullName === 'string' ? payload.fullName.trim() : '';
     const kycId = typeof payload.kycId === 'string' ? payload.kycId.trim() : '';
     const userWallet =
@@ -149,6 +212,16 @@ export async function handler(event) {
           ? payload.withdrawalWallet.trim()
           : '';
 
+    const caller = resolveCaller(context, event.headers, reqEmail, '');
+    if (!caller.authorized) {
+      return {
+        statusCode: 401,
+        headers: corsHeaders,
+        body: JSON.stringify({ ok: false, error: 'UNAUTHORIZED_ACCOUNT_CALLER' }),
+      };
+    }
+
+    const email = caller.email || reqEmail;
     if (!email || !email.includes('@')) {
       return {
         statusCode: 400,
@@ -157,7 +230,7 @@ export async function handler(event) {
       };
     }
 
-    const userId = buildUserId(email);
+    const userId = caller.userId;
     const incomingKycHash = kycId ? buildKycHash(kycId) : '';
     const client = await getPool().connect();
 
@@ -166,7 +239,9 @@ export async function handler(event) {
 
       const existingRes = await client.query(
         `SELECT user_id, email, full_name, kyc_hash, withdrawal_wallet, kyc_locked, metadata
-         FROM user_profiles WHERE user_id = $1 FOR UPDATE`,
+         FROM user_profiles
+         WHERE user_id = $1
+         FOR UPDATE`,
         [userId]
       );
 
@@ -199,8 +274,8 @@ export async function handler(event) {
         resolvedProfile = sanitizeProfile(insertRes.rows[0]);
 
         await client.query(
-          `INSERT INTO user_balances (user_id, promo_balance, profit_balance, daily_spend_used, spend_date)
-           VALUES ($1, 0, 0, 0, CURRENT_DATE)
+          `INSERT INTO user_balances (user_id, available_balance, updated_at)
+           VALUES ($1, 0.0000::numeric, NOW())
            ON CONFLICT (user_id) DO NOTHING`,
           [userId]
         );
@@ -239,19 +314,22 @@ export async function handler(event) {
           ]
         );
         resolvedProfile = sanitizeProfile(updateRes.rows[0]);
+
+        await client.query(
+          `INSERT INTO user_balances (user_id, available_balance, updated_at)
+           VALUES ($1, 0.0000::numeric, NOW())
+           ON CONFLICT (user_id) DO NOTHING`,
+          [userId]
+        );
       }
 
       const balRes = await client.query(
-        `SELECT promo_balance, profit_balance, daily_spend_used, spend_date
-         FROM user_balances WHERE user_id = $1`,
+        `SELECT available_balance, updated_at
+         FROM user_balances
+         WHERE user_id = $1`,
         [userId]
       );
-      const bal = balRes.rows[0] || {
-        promo_balance: '0',
-        profit_balance: '0',
-        daily_spend_used: '0',
-        spend_date: new Date().toISOString().slice(0, 10),
-      };
+      const availableBalance = balRes.rows[0]?.available_balance ?? '0.0000';
 
       await client.query('COMMIT');
 
@@ -262,14 +340,16 @@ export async function handler(event) {
           ok: true,
           userId,
           profile: resolvedProfile,
-          promoBalance: Number(bal.promo_balance),
-          profitBalance: Number(bal.profit_balance),
-          dailySpendUsed: Number(bal.daily_spend_used),
+          availableBalance: String(availableBalance),
           settlementWallet,
         }),
       };
     } catch (dbErr) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure on aborted transaction
+      }
       throw dbErr;
     } finally {
       client.release();
