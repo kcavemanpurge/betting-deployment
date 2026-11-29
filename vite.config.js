@@ -8,4 +8,12 @@ export default defineConfig({
   server: {
     port: 8889,
   },
+  preview: {
+    host: '0.0.0.0',
+    port: Number(process.env.PORT) || 4173,
+    allowedHosts: [
+      'betting-deployment-5b92.onrender.com',
+      '.onrender.com',
+    ],
+  },
 });
