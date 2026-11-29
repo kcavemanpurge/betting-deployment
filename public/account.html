@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Account & Withdrawals</title>
+  <title>Account &amp; Withdrawals</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -109,8 +109,12 @@
       cursor: pointer;
       width: 100%;
     }
-    button.primary:hover {
+    button.primary:hover:not(:disabled) {
       background: #10b981;
+    }
+    button.primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
     .meta-line {
       font-size: 12px;
@@ -157,38 +161,35 @@
 
       <div class="balances">
         <div class="bal-box">
-          <div class="bal-label">Promo Balance</div>
-          <div class="bal-val" id="promo-balance-display">$0.00</div>
+          <div class="bal-label">Available Balance</div>
+          <div class="bal-val" id="available-balance-display">$0.0000</div>
         </div>
         <div class="bal-box">
-          <div class="bal-label">Profit Balance</div>
-          <div class="bal-val" id="profit-balance-display">$0.00</div>
+          <div class="bal-label">Server Sync Status</div>
+          <div class="bal-val" id="sync-status-display">UNSYNCED</div>
         </div>
       </div>
 
       <form id="account-form">
+        <label for="auth-token">Session / Bearer Token</label>
+        <input type="password" id="auth-token" autocomplete="current-password" placeholder="Paste Netlify Identity / auth bearer token" />
+
         <label for="auth-email">Email Address</label>
         <input type="email" id="auth-email" required placeholder="user@example.com" />
 
-        <label for="auth-password">Password</label>
-        <input type="password" id="auth-password" required minlength="6" placeholder="Enter password" />
-
-        <label for="full-name">Full Name (Locked to KYC Metadata)</label>
+        <label for="full-name">Full Name (Server-Locked KYC)</label>
         <input type="text" id="full-name" required placeholder="Legal full name" />
 
-        <label for="kyc-id">KYC / ID Reference (Locked Once Saved)</label>
+        <label for="kyc-id">KYC / ID Reference (Server-Locked)</label>
         <input type="text" id="kyc-id" required placeholder="Government ID or verification ref" />
 
-        <label for="user-withdrawal-wallet">Your Withdrawal Wallet Address</label>
+        <label for="user-withdrawal-wallet">Default Withdrawal Wallet Address</label>
         <input type="text" id="user-withdrawal-wallet" required placeholder="Destination wallet address" />
 
-        <button type="submit" class="primary" id="save-account-btn">Sign In &amp; Lock Profile</button>
+        <button type="submit" class="primary" id="save-account-btn">Sync Profile With Server</button>
       </form>
 
-      <div class="meta-line">
-        Settlement Wallet: <code id="settlement-wallet-ref">4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m</code>[span_8](start_span)[span_8](end_span)[span_9](start_span)[span_9](end_span)
-      </div>
-      <div class="meta-line" id="kyc-lock-status">KYC Lock: Unlocked</div>
+      <div class="meta-line" id="kyc-lock-status">KYC Lock: Pending Server Verification</div>
       <div id="account-status" class="status"></div>
     </section>
 
@@ -206,8 +207,8 @@
         <label for="withdrawal-dest">Destination Wallet Address</label>
         <input type="text" id="withdrawal-dest" required placeholder="Destination wallet address" />
 
-        <label for="withdrawal-amount">Withdrawal Amount (From Profit Balance)</label>
-        <input type="number" id="withdrawal-amount" min="1" step="0.01" required placeholder="0.00" />
+        <label for="withdrawal-amount">Withdrawal Amount</label>
+        <input type="number" id="withdrawal-amount" min="0.0001" step="0.0001" required placeholder="0.0000" />
 
         <button type="submit" class="primary" id="submit-withdrawal-btn">Submit Withdrawal Request</button>
       </form>
@@ -218,41 +219,58 @@
 
   <footer>
     <span id="monthly-disbursement-note">
-      Monthly $100 disbursement applies on the scheduled monthly cycle — wait for monthly $100 disbursement.
+      Disbursements and balances are governed by server ledger records and scheduled payout rules.
     </span>
   </footer>
 
   <script>
-    const SETTLEMENT_WALLET = '4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m';
-    const STORAGE_KEY = 'sovereign_account_state_v1';
+    const PROFILE_PREFS_KEY = 'sovereign_profile_prefs_v1';
 
-    const initialState = {
-      signedIn: false,
+    let serverView = {
+      availableBalance: null,
+      kycLocked: false,
       email: '',
       fullName: '',
       kycId: '',
-      kycLocked: false,
       userWallet: '',
-      promoBalance: 0,
-      profitBalance: 0
+      synced: false
     };
 
-    function loadAccountState() {
+    function createIdempotencyKey(prefix) {
+      if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+        return `${prefix}:${globalThis.crypto.randomUUID()}`;
+      }
+      return `${prefix}:${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    }
+
+    function loadSavedFormPrefs() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
-        if (!raw) return { ...initialState };
-        return { ...initialState, ...JSON.parse(raw) };
+        const raw = sessionStorage.getItem(PROFILE_PREFS_KEY);
+        if (!raw) return {};
+        return JSON.parse(raw);
       } catch {
-        return { ...initialState };
+        return {};
       }
     }
 
-    let accountState = loadAccountState();
+    function saveFormPrefs(prefs) {
+      try {
+        sessionStorage.setItem(PROFILE_PREFS_KEY, JSON.stringify(prefs));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
 
-    function saveAccountState() {
-      const payload = JSON.stringify(accountState);
-      localStorage.setItem(STORAGE_KEY, payload);
-      sessionStorage.setItem(STORAGE_KEY, payload);
+    function buildHeaders(idempotencyKey) {
+      const token = document.getElementById('auth-token').value.trim();
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-idempotency-key': idempotencyKey
+      };
+      if (token) {
+        headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      }
+      return headers;
     }
 
     function showBox(el, ok, message) {
@@ -262,147 +280,181 @@
       el.textContent = message;
     }
 
-    function syncUI() {
-      document.getElementById('promo-balance-display').textContent =
-        `$${Number(accountState.promoBalance || 0).toFixed(2)}`;
-      document.getElementById('profit-balance-display').textContent =
-        `$${Number(accountState.profitBalance || 0).toFixed(2)}`;
-
-      const emailInput = document.getElementById('auth-email');
+    function renderBalancesAndLocks() {
+      const balEl = document.getElementById('available-balance-display');
+      const syncEl = document.getElementById('sync-status-display');
+      const lockEl = document.getElementById('kyc-lock-status');
       const nameInput = document.getElementById('full-name');
       const kycInput = document.getElementById('kyc-id');
-      const walletInput = document.getElementById('user-withdrawal-wallet');
-      const destInput = document.getElementById('withdrawal-dest');
-      const lockLabel = document.getElementById('kyc-lock-status');
 
-      if (accountState.email) emailInput.value = accountState.email;
-      if (accountState.fullName) nameInput.value = accountState.fullName;
-      if (accountState.kycId) kycInput.value = accountState.kycId;
-      if (accountState.userWallet) {
-        walletInput.value = accountState.userWallet;
-        if (!destInput.value) destInput.value = accountState.userWallet;
+      if (serverView.availableBalance !== null && serverView.availableBalance !== undefined) {
+        const num = Number(serverView.availableBalance);
+        balEl.textContent = Number.isFinite(num) ? `$${num.toFixed(4)}` : String(serverView.availableBalance);
+      } else {
+        balEl.textContent = 'UNVERIFIED';
       }
 
-      if (accountState.kycLocked) {
+      syncEl.textContent = serverView.synced ? 'SYNCED' : 'UNSYNCED';
+
+      if (serverView.kycLocked) {
         nameInput.readOnly = true;
         kycInput.readOnly = true;
-        lockLabel.textContent = `KYC Lock: Locked to ${accountState.email}`;
+        lockEl.textContent = `KYC Lock: Locked (${serverView.email || 'verified'})`;
       } else {
         nameInput.readOnly = false;
         kycInput.readOnly = false;
-        lockLabel.textContent = 'KYC Lock: Unlocked';
+        lockEl.textContent = 'KYC Lock: Unlocked';
+      }
+    }
+
+    function hydrateInputsFromPrefs() {
+      const prefs = loadSavedFormPrefs();
+      if (prefs.email) document.getElementById('auth-email').value = prefs.email;
+      if (prefs.fullName) document.getElementById('full-name').value = prefs.fullName;
+      if (prefs.kycId) document.getElementById('kyc-id').value = prefs.kycId;
+      if (prefs.userWallet) {
+        document.getElementById('user-withdrawal-wallet').value = prefs.userWallet;
+        if (!document.getElementById('withdrawal-dest').value) {
+          document.getElementById('withdrawal-dest').value = prefs.userWallet;
+        }
       }
     }
 
     document.getElementById('account-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const btn = document.getElementById('save-account-btn');
       const statusEl = document.getElementById('account-status');
+
       const email = document.getElementById('auth-email').value.trim().toLowerCase();
-      const fullNameInput = document.getElementById('full-name').value.trim();
-      const kycInputVal = document.getElementById('kyc-id').value.trim();
+      const fullName = document.getElementById('full-name').value.trim();
+      const kycId = document.getElementById('kyc-id').value.trim();
       const userWallet = document.getElementById('user-withdrawal-wallet').value.trim();
 
-      const lockedFullName = accountState.kycLocked && accountState.fullName
-        ? accountState.fullName
-        : fullNameInput;
-      const lockedKycId = accountState.kycLocked && accountState.kycId
-        ? accountState.kycId
-        : kycInputVal;
+      saveFormPrefs({ email, fullName, kycId, userWallet });
+      if (userWallet && !document.getElementById('withdrawal-dest').value.trim()) {
+        document.getElementById('withdrawal-dest').value = userWallet;
+      }
 
-      accountState = {
-        ...accountState,
-        signedIn: true,
-        email,
-        fullName: lockedFullName,
-        kycId: lockedKycId,
-        kycLocked: Boolean(lockedFullName && lockedKycId),
-        userWallet
-      };
-      saveAccountState();
-      syncUI();
+      const idempotencyKey = createIdempotencyKey('acct-sync');
+      btn.disabled = true;
 
       try {
         const res = await fetch('/.netlify/functions/account-sync', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildHeaders(idempotencyKey),
           body: JSON.stringify({
-            email: accountState.email,
-            fullName: accountState.fullName,
-            kycId: accountState.kycId,
-            userWallet: accountState.userWallet,
-            settlementWallet: SETTLEMENT_WALLET
+            idempotencyKey,
+            email,
+            fullName,
+            kycId,
+            userWallet
           })
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data.promoBalance === 'number') accountState.promoBalance = data.promoBalance;
-          if (typeof data.profitBalance === 'number') accountState.profitBalance = data.profitBalance;
-          saveAccountState();
-          syncUI();
-        }
-      } catch {
-        // Keep persisted local/session state when offline or before endpoint responds
-      }
 
-      showBox(statusEl, true, `Account active for ${accountState.email}. KYC and wallet metadata saved.`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          serverView.synced = false;
+          renderBalancesAndLocks();
+          showBox(statusEl, false, `Account sync rejected (${res.status}): ${data.error || 'REQUEST_FAILED'}`);
+          return;
+        }
+
+        const resolvedBalance =
+          data.availableBalance ?? data.available_balance ?? data.profitBalance ?? null;
+
+        serverView = {
+          availableBalance: resolvedBalance,
+          kycLocked: Boolean(data.kycLocked ?? (fullName && kycId)),
+          email: data.email || email,
+          fullName: data.fullName || fullName,
+          kycId: data.kycId || kycId,
+          userWallet: data.userWallet || userWallet,
+          synced: true
+        };
+        renderBalancesAndLocks();
+        showBox(statusEl, true, `Profile synced with server for ${serverView.email}.`);
+      } catch (err) {
+        serverView.synced = false;
+        renderBalancesAndLocks();
+        showBox(
+          statusEl,
+          false,
+          `Network error syncing profile: ${err instanceof Error ? err.message : 'UNREACHABLE'}`
+        );
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     document.getElementById('withdrawal-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const btn = document.getElementById('submit-withdrawal-btn');
       const statusEl = document.getElementById('withdrawal-status');
+
       const rail = document.getElementById('withdrawal-rail').value;
       const destinationWallet = document.getElementById('withdrawal-dest').value.trim();
       const amount = Number(document.getElementById('withdrawal-amount').value);
 
+      if (!destinationWallet) {
+        showBox(statusEl, false, 'Destination wallet address is required.');
+        return;
+      }
       if (!Number.isFinite(amount) || amount <= 0) {
         showBox(statusEl, false, 'Enter a valid withdrawal amount greater than 0.');
         return;
       }
-      if (amount > Number(accountState.profitBalance || 0)) {
-        showBox(statusEl, false, 'Insufficient profit balance for withdrawal.');
-        return;
-      }
 
-      accountState.profitBalance = Number((Number(accountState.profitBalance) - amount).toFixed(4));
-      saveAccountState();
-      syncUI();
+      const idempotencyKey = createIdempotencyKey('withdrawal');
+      btn.disabled = true;
 
       try {
         const res = await fetch('/.netlify/functions/withdrawals-request', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildHeaders(idempotencyKey),
           body: JSON.stringify({
-            email: accountState.email,
-            fullName: accountState.fullName,
-            kycId: accountState.kycId,
+            idempotencyKey,
             rail,
-            amount,
-            destinationWallet,
-            settlementWallet: SETTLEMENT_WALLET,
-            approvalMode: 'MANUAL_ADMIN_APPROVAL'
+            amount: amount.toFixed(4),
+            destinationWallet
           })
         });
-        const data = await res.json();
-        if (res.ok) {
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
           showBox(
             statusEl,
-            true,
-            `Withdrawal queued (${rail}) for $${amount.toFixed(2)} to ${destinationWallet}. Status: ${data.status || 'PENDING_MANUAL_APPROVAL'}.`
+            false,
+            `Withdrawal rejected (${res.status}): ${data.error || 'WITHDRAWAL_FAILED'}`
           );
           return;
         }
-      } catch {
-        // Queue recorded in client state if function call fails
-      }
 
-      showBox(
-        statusEl,
-        true,
-        `Withdrawal request recorded (${rail}) for $${amount.toFixed(2)} to ${destinationWallet}. Status: PENDING_MANUAL_APPROVAL.`
-      );
+        const nextBal =
+          data.availableBalance ?? data.available_balance ?? serverView.availableBalance;
+        if (nextBal !== null && nextBal !== undefined) {
+          serverView.availableBalance = nextBal;
+          serverView.synced = true;
+          renderBalancesAndLocks();
+        }
+
+        showBox(
+          statusEl,
+          true,
+          `Withdrawal ${data.id || idempotencyKey} recorded (${rail}) for $${amount.toFixed(4)} -> ${destinationWallet}. Status: ${data.status || 'PENDING'}.`
+        );
+      } catch (err) {
+        showBox(
+          statusEl,
+          false,
+          `Withdrawal request failed to reach server (no local balance deducted): ${err instanceof Error ? err.message : 'NETWORK_ERROR'}`
+        );
+      } finally {
+        btn.disabled = false;
+      }
     });
 
-    syncUI();
+    hydrateInputsFromPrefs();
+    renderBalancesAndLocks();
   </script>
 </body>
 </html>
