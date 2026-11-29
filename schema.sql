@@ -1,13 +1,14 @@
--- Core settlement ledger for zero-friction bet processing
+-- Core settlement ledger with mutable payout_amount and unified precision
 CREATE TABLE IF NOT EXISTS bet_settlements (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    idempotency_key VARCHAR(128) UNIQUE NOT NULL,
     session_id VARCHAR(64) UNIQUE NOT NULL,
     user_id VARCHAR(64) NOT NULL,
-    wager_amount NUMERIC(12, 2) NOT NULL CHECK (wager_amount >= 0),
-    multiplier NUMERIC(8, 4) NOT NULL CHECK (multiplier >= 1.0000),
-    payout_amount NUMERIC(12, 2) GENERATED ALWAYS AS (wager_amount * multiplier) STORED,
-    status VARCHAR(20) NOT NULL DEFAULT 'SETTLED' CHECK (status IN ('PENDING', 'SETTLED', 'REJECTED')),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    wager_amount NUMERIC(18, 4) NOT NULL CHECK (wager_amount >= 0),
+    multiplier NUMERIC(10, 4) NOT NULL CHECK (multiplier >= 1.0000),
+    payout_amount NUMERIC(18, 4) NOT NULL DEFAULT 0 CHECK (payout_amount >= 0),
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SETTLED', 'REJECTED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_settlements ON bet_settlements(user_id, status);
@@ -15,24 +16,29 @@ CREATE INDEX IF NOT EXISTS idx_user_settlements ON bet_settlements(user_id, stat
 -- Unified settlement and cross-chain financial ledger
 CREATE TABLE IF NOT EXISTS financial_ledger (
     id BIGSERIAL PRIMARY KEY,
+    idempotency_key VARCHAR(128) UNIQUE,
     user_id VARCHAR(64) NOT NULL,
     entry_type VARCHAR(32) NOT NULL,
-    amount NUMERIC(14, 4) NOT NULL,
+    amount NUMERIC(18, 4) NOT NULL,
     hot_wallet_address TEXT,
-    gas_fee_paid NUMERIC(14, 8) DEFAULT 0,
+    gas_fee_paid NUMERIC(18, 8) NOT NULL DEFAULT 0,
     tx_hash TEXT NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED',
-    metadata JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_financial_ledger_user ON financial_ledger(user_id, entry_type);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_financial_ledger_tx_entry
+  ON financial_ledger (tx_hash, entry_type);
+
+CREATE INDEX IF NOT EXISTS idx_financial_ledger_user
+  ON financial_ledger (user_id, entry_type);
 
 -- User balances table for multi-rail accounting
 CREATE TABLE IF NOT EXISTS user_balances (
     user_id VARCHAR(64) PRIMARY KEY,
-    available_balance NUMERIC(14, 2) NOT NULL DEFAULT 1000.00,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    available_balance NUMERIC(18, 4) NOT NULL DEFAULT 1000.0000 CHECK (available_balance >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Top 5 Football Leagues (2026/2027) tables
