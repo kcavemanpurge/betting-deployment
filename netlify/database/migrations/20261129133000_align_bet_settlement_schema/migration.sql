@@ -1,12 +1,11 @@
--- Align settlement and balance precision, make settlement payouts mutable, and add
--- a stable unique idempotency key for every existing and future settlement.
+-- Make payout mutable and add the stable settlement idempotency key.
 BEGIN;
 
-ALTER TABLE user_balances
+ALTER TABLE IF EXISTS user_balances
   ALTER COLUMN available_balance TYPE NUMERIC(18, 4)
   USING available_balance::NUMERIC(18, 4);
 
-ALTER TABLE bet_settlements
+ALTER TABLE IF EXISTS bet_settlements
   ALTER COLUMN wager_amount TYPE NUMERIC(18, 4)
   USING wager_amount::NUMERIC(18, 4),
   ALTER COLUMN multiplier TYPE NUMERIC(10, 4)
@@ -51,7 +50,7 @@ ALTER TABLE bet_settlements
   ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128);
 
 UPDATE bet_settlements
-   SET idempotency_key = 'settle:' || session_id
+   SET idempotency_key = 'settle:session:' || session_id
  WHERE idempotency_key IS NULL;
 
 ALTER TABLE bet_settlements

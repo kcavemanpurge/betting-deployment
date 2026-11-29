@@ -6,7 +6,6 @@ let pool;
 
 function getPool() {
   if (pool) return pool;
-
   try {
     const db = getDatabase();
     if (db?.pool) {
@@ -16,13 +15,11 @@ function getPool() {
   } catch {
     // Fall back to an explicit PostgreSQL connection string.
   }
-
   const connectionString =
     process.env.DATABASE_URL ||
     process.env.NETLIFY_DATABASE_URL ||
     process.env.POSTGRES_URL;
   if (!connectionString) throw new Error('DATABASE_URL_NOT_CONFIGURED');
-
   pool = new Pool({ connectionString });
   return pool;
 }
@@ -54,12 +51,13 @@ function isTrustedSettlementCaller(context, headers) {
     : [];
   const hasPrivilegedRole = roles.includes('admin') || roles.includes('settlement_worker');
 
-  const expected = process.env.SETTLEMENT_SERVICE_KEY || '';
-  const provided =
+  const settlementSecret = process.env.SETTLEMENT_SERVICE_KEY || '';
+  const providedKey =
     getHeader(headers, 'x-settlement-key') ||
     getHeader(headers, 'authorization').replace(/^Bearer\s+/i, '');
-  const expectedBytes = Buffer.from(expected);
-  const providedBytes = Buffer.from(provided);
+
+  const expectedBytes = Buffer.from(settlementSecret);
+  const providedBytes = Buffer.from(providedKey);
   const hasValidServiceKey =
     expectedBytes.length > 0 &&
     expectedBytes.length === providedBytes.length &&
@@ -68,32 +66,21 @@ function isTrustedSettlementCaller(context, headers) {
   return hasPrivilegedRole || hasValidServiceKey;
 }
 
-async function getSettlementReplay(client, wager, idempotencyKey, requestedOutcome) {
-  const replay = await client.query(
+function canonicalReplayKey(wagerId, rawKey, sessionId) {
+  if (rawKey) return rawKey;
+  if (sessionId) return `settle:session:${sessionId}`;
+  return `settle:wager:${wagerId}`;
+}
+
+async function findReplay(client, key) {
+  return client.query(
     `SELECT id, idempotency_key, session_id, user_id, wager_amount, multiplier,
             payout_amount, status, created_at
      FROM bet_settlements
-     WHERE idempotency_key = $1`,
-    [idempotencyKey]
+     WHERE idempotency_key = $1
+     LIMIT 1`,
+    [key]
   );
-  if (replay.rows.length === 0) return null;
-
-  if (wager.outcome !== requestedOutcome) return { conflict: true };
-  const balance = await client.query(
-    'SELECT available_balance FROM user_balances WHERE user_id = $1',
-    [wager.user_id]
-  );
-  return {
-    idempotentReplay: true,
-    ok: true,
-    settlement: replay.rows[0],
-    wager: {
-      id: wager.id,
-      outcome: wager.outcome,
-      payout_amount: wager.payout_amount,
-    },
-    availableBalance: balance.rows[0]?.available_balance ?? null,
-  };
 }
 
 export async function handler(event, context) {
@@ -115,11 +102,17 @@ export async function handler(event, context) {
     return json(400, { error: 'INVALID_JSON_BODY' });
   }
 
+  const rawIdempotencyKey = String(
+    payload.idempotencyKey ?? payload.idempotency_key ?? getHeader(event.headers, 'x-idempotency-key') ?? ''
+  ).trim();
   const wagerId = String(payload.wagerId ?? payload.wager_id ?? '').trim();
-  const requestedSessionId = String(payload.sessionId ?? payload.session_id ?? '').trim();
+  const sessionId = String(payload.sessionId ?? payload.session_id ?? '').trim();
   const outcome = String(payload.outcome ?? '').trim().toUpperCase();
-  if (!wagerId || wagerId.length > 32) return json(400, { error: 'WAGER_ID_REQUIRED' });
-  if (requestedSessionId.length > 64) return json(400, { error: 'INVALID_SESSION_ID' });
+
+  if (rawIdempotencyKey.length > 128) return json(400, { error: 'INVALID_IDEMPOTENCY_KEY' });
+  if (!wagerId && !sessionId && !rawIdempotencyKey) {
+    return json(400, { error: 'WAGER_OR_SESSION_OR_KEY_REQUIRED' });
+  }
   if (!VALID_OUTCOMES.has(outcome)) return json(400, { error: 'INVALID_OUTCOME' });
 
   let client;
@@ -127,44 +120,105 @@ export async function handler(event, context) {
     client = await getPool().connect();
     await client.query('BEGIN');
 
-    // Wager stake, odds, owner and current state are authoritative in this locked row.
-    const wagerResult = await client.query(
-      `SELECT id, user_id, stake_amount, odds_or_multiplier, payout_amount, outcome
-       FROM bet_history
-       WHERE id::text = $1
-       FOR UPDATE`,
-      [wagerId]
-    );
-    if (wagerResult.rows.length === 0) {
+    let wagerLookup;
+    if (wagerId) {
+      wagerLookup = await client.query(
+        `SELECT id, user_id, stake_amount, odds_or_multiplier, payout_amount, outcome
+         FROM bet_history
+         WHERE id::text = $1
+         FOR UPDATE`,
+        [wagerId]
+      );
+    } else if (sessionId) {
+      wagerLookup = await client.query(
+        `SELECT bh.id, bh.user_id, bh.stake_amount, bh.odds_or_multiplier,
+                bh.payout_amount, bh.outcome
+         FROM bet_history bh
+         JOIN bet_settlements bs
+           ON bs.session_id = $1
+          AND bs.user_id = bh.user_id
+          AND bs.wager_amount = bh.stake_amount
+         WHERE bs.session_id = $1
+         ORDER BY bs.created_at DESC
+         LIMIT 1
+         FOR UPDATE OF bh`,
+        [sessionId]
+      );
+    } else {
+      wagerLookup = await client.query(
+        `SELECT bh.id, bh.user_id, bh.stake_amount, bh.odds_or_multiplier,
+                bh.payout_amount, bh.outcome
+         FROM bet_history bh
+         JOIN bet_settlements bs ON bs.idempotency_key = $1
+           AND bs.user_id = bh.user_id
+           AND bs.wager_amount = bh.stake_amount
+         LIMIT 1
+         FOR UPDATE OF bh`,
+        [rawIdempotencyKey]
+      );
+    }
+
+    if (wagerLookup.rows.length === 0) {
       await client.query('ROLLBACK');
       return json(404, { error: 'WAGER_NOT_FOUND' });
     }
-    const wager = wagerResult.rows[0];
 
-    // One deterministic key per wager makes duplicate settlement attempts safe.
-    const idempotencyKey = `settle:wager:${wager.id}`;
-    const resolvedSessionId = requestedSessionId || `wager_${wager.id}`;
-    const existing = await getSettlementReplay(client, wager, idempotencyKey, outcome);
-    if (existing) {
+    const wager = wagerLookup.rows[0];
+    const targetUserId = String(wager.user_id).trim();
+    const resolvedSessionId =
+      sessionId || `wager_${wager.id}`;
+    const effectiveIdempotencyKey = canonicalReplayKey(wager.id, rawIdempotencyKey, sessionId);
+
+    // Replay is scoped to the locked wager; mismatched outcome, owner, or identifiers conflict.
+    const existingSettlement = await findReplay(client, effectiveIdempotencyKey);
+    if (existingSettlement.rows.length > 0) {
+      const settlement = existingSettlement.rows[0];
+      if (
+        String(settlement.user_id) !== targetUserId ||
+        String(settlement.wager_amount) !== String(wager.stake_amount)
+      ) {
+        await client.query('ROLLBACK');
+        return json(409, { error: 'SETTLEMENT_REQUEST_CONFLICT' });
+      }
+      if (wager.outcome === 'PENDING' || !VALID_OUTCOMES.has(wager.outcome)) {
+        await client.query('ROLLBACK');
+        return json(409, { error: 'SETTLEMENT_REQUEST_CONFLICT' });
+      }
+
+      const balRes = await client.query(
+        'SELECT available_balance FROM user_balances WHERE user_id = $1',
+        [targetUserId]
+      );
       await client.query('COMMIT');
-      return existing.conflict
-        ? json(409, { error: 'SETTLEMENT_REQUEST_CONFLICT' })
-        : json(200, existing);
+      return json(200, {
+        ok: true,
+        idempotentReplay: true,
+        settlement,
+        wager: {
+          id: wager.id,
+          outcome: wager.outcome,
+          payout_amount: wager.payout_amount,
+        },
+        availableBalance: balRes.rows[0]?.available_balance ?? null,
+      });
     }
 
     if (wager.outcome !== 'PENDING') {
       await client.query('ROLLBACK');
-      return json(409, { error: 'WAGER_ALREADY_SETTLED', currentOutcome: wager.outcome });
+      return json(409, {
+        error: 'WAGER_ALREADY_SETTLED',
+        currentOutcome: wager.outcome,
+      });
     }
 
-    // Compute using PostgreSQL NUMERIC, not JavaScript floating-point arithmetic.
+    // Payout and stake/multiplier precision are derived and computed in PostgreSQL NUMERIC.
     const updatedWager = await client.query(
       `UPDATE bet_history
        SET outcome = $2,
            payout_amount = CASE
              WHEN $2 = 'WON' THEN ROUND(stake_amount * odds_or_multiplier, 4)
-             WHEN $2 = 'VOID' THEN stake_amount
-             ELSE 0
+             WHEN $2 = 'VOID' THEN ROUND(stake_amount, 4)
+             ELSE 0::numeric
            END
        WHERE id = $1
          AND outcome = 'PENDING'
@@ -177,33 +231,34 @@ export async function handler(event, context) {
     }
 
     const settledWager = updatedWager.rows[0];
-    const status = outcome === 'VOID' ? 'REJECTED' : 'SETTLED';
+    const settlementStatus = outcome === 'VOID' ? 'REJECTED' : 'SETTLED';
+
     const inserted = await client.query(
       `INSERT INTO bet_settlements (
-         idempotency_key, session_id, user_id, wager_amount, multiplier, payout_amount, status
+         idempotency_key, session_id, user_id, wager_amount, multiplier,
+         payout_amount, status
        )
        VALUES ($1, $2, $3, $4::numeric, $5::numeric, $6::numeric, $7)
        RETURNING id, idempotency_key, session_id, user_id, wager_amount,
                  multiplier, payout_amount, status, created_at`,
       [
-        idempotencyKey,
+        effectiveIdempotencyKey,
         resolvedSessionId,
-        wager.user_id,
+        targetUserId,
         settledWager.stake_amount,
         settledWager.odds_or_multiplier,
         settledWager.payout_amount,
-        status,
+        settlementStatus,
       ]
     );
 
-    // Credit only inside the same transaction as wager mutation and settlement insert.
     const balance = await client.query(
       `UPDATE user_balances
        SET available_balance = available_balance + $2::numeric,
            updated_at = NOW()
        WHERE user_id = $1
        RETURNING available_balance`,
-      [wager.user_id, settledWager.payout_amount]
+      [targetUserId, settledWager.payout_amount]
     );
     if (balance.rowCount === 0) {
       await client.query('ROLLBACK');
@@ -228,29 +283,22 @@ export async function handler(event, context) {
     }
 
     if (error?.code === '23505') {
-      // A concurrent request may have committed between lookup and insert.
       try {
         const replayClient = await getPool().connect();
         try {
-          const wagerResult = await replayClient.query(
-            `SELECT id, user_id, payout_amount, outcome
-             FROM bet_history
-             WHERE id::text = $1`,
-            [wagerId]
-          );
-          const wager = wagerResult.rows[0];
-          if (wager) {
-            const replay = await getSettlementReplay(
-              replayClient,
-              wager,
-              `settle:wager:${wager.id}`,
-              outcome
+          const replayKey = canonicalReplayKey(wagerId, rawIdempotencyKey, sessionId);
+          const replay = await findReplay(replayClient, replayKey);
+          if (replay.rows.length > 0) {
+            const balance = await replayClient.query(
+              'SELECT available_balance FROM user_balances WHERE user_id = $1',
+              [replay.rows[0].user_id]
             );
-            if (replay) {
-              return replay.conflict
-                ? json(409, { error: 'SETTLEMENT_REQUEST_CONFLICT' })
-                : json(200, replay);
-            }
+            return json(200, {
+              ok: true,
+              idempotentReplay: true,
+              settlement: replay.rows[0],
+              availableBalance: balance.rows[0]?.available_balance ?? null,
+            });
           }
         } finally {
           replayClient.release();
