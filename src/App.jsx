@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { BettingCanvas } from './components/BettingCanvas.jsx';
 import { AviatorEngine } from './components/AviatorEngine.jsx';
 import { Top5FootballSim } from './components/Top5FootballSim.jsx';
@@ -6,534 +6,132 @@ import { LiveOddsPortal } from './components/LiveOddsPortal.jsx';
 import { BetSlip } from './components/BetSlip.jsx';
 import { UserProfileModal } from './components/UserProfileModal.jsx';
 import { sound } from './utils/audio.js';
-import {
-  ShieldCheck,
-  Database,
-  Volume2,
-  VolumeX,
-  Activity,
-  RefreshCw,
-  DollarSign,
-  Plane,
-  Trophy,
-  Flame,
-  User,
-} from 'lucide-react';
+import { Activity, Database, DollarSign, Flame, Plane, RefreshCw, ShieldCheck, Trophy, User, Volume2, VolumeX } from 'lucide-react';
 
-const SETTLEMENT_WALLET = '4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m';
+const SESSION_KEY = 'sovereignBetSession';
+const WALLET = '4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m';
+const TABS = [
+  { id: 'cockpit', label: 'Aviator & Flight', icon: Plane },
+  { id: 'football', label: 'Top 5 Football', icon: Trophy },
+  { id: 'odds', label: 'Sports & Live Events', icon: Flame },
+  { id: 'schema', label: 'Ledger Schema', icon: Database },
+];
+
+function readSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY) || 'null'); } catch { return null; }
+}
 
 export default function App() {
-  const [userId, setUserId] = useState('');
-  const [balance, setBalance] = useState(0);
+  const [session, setSession] = useState(readSession);
+  const [userId, setUserId] = useState(session?.userId || session?.id || '');
+  const [balance, setBalance] = useState(Number(session?.balance) || 0);
   const [engineMode, setEngineMode] = useState('aviator');
-  const [wagerAmount, setWagerAmount] = useState(10.0);
+  const [wagerAmount, setWagerAmount] = useState(10);
   const [autoCashout, setAutoCashout] = useState('2.00');
   const [useAutoCashout, setUseAutoCashout] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [settlements, setSettlements] = useState([]);
-  const [isLoadingLedger, setIsLoadingLedger] = useState(false);
   const [ledgerSource, setLedgerSource] = useState('POSTGRES_LEDGER');
+  const [loadingLedger, setLoadingLedger] = useState(false);
   const [activeTab, setActiveTab] = useState('cockpit');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [picks, setPicks] = useState([]);
+  const [boost, setBoost] = useState(null);
 
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [betPicks, setBetPicks] = useState([]);
-  const [boostMultiplier, setBoostMultiplier] = useState(null);
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const mode = params.get('mode');
-      const tab = params.get('tab');
-      if (mode === 'aviator' || mode === 'vector') {
-        setEngineMode(mode);
-        setActiveTab('cockpit');
-      } else if (tab && tab !== 'terminal') {
-        setActiveTab(tab);
-      }
-    }
+  const syncUser = useCallback((next) => {
+    setSession(next);
+    setUserId(next?.userId || next?.id || '');
+    setBalance(Number(next?.balance) || 0);
+    setSettlements([]);
   }, []);
 
-  const toggleMute = () => {
-    sound.muted = !isMuted;
-    setIsMuted(!isMuted);
-  };
+  useEffect(() => {
+    const onAuth = (event) => syncUser(event.detail || null);
+    window.addEventListener('sovereign-auth-changed', onAuth);
+    return () => window.removeEventListener('sovereign-auth-changed', onAuth);
+  }, [syncUser]);
 
   const fetchLedger = useCallback(async () => {
-    setIsLoadingLedger(true);
+    if (!session?.token) { setSettlements([]); return; }
+    setLoadingLedger(true);
     try {
-      const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
-      const res = await fetch(`/.netlify/functions/settle${query}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.settlements)) {
-          setSettlements(data.settlements);
-          setLedgerSource(data.source || 'POSTGRES_LEDGER');
-        }
-      }
-    } catch {
-      // Keep current ledger view
-    } finally {
-      setIsLoadingLedger(false);
-    }
-  }, [userId]);
+      const response = await fetch('/api/settle');
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Ledger unavailable');
+      setSettlements(Array.isArray(data.settlements) ? data.settlements : []);
+      setLedgerSource(data.source || 'POSTGRES_LEDGER');
+      if (data.availableBalance !== undefined) setBalance(Number(data.availableBalance) || 0);
+    } catch (error) {
+      console.error('Ledger refresh failed:', error);
+    } finally { setLoadingLedger(false); }
+  }, [session?.token]);
 
-  useEffect(() => {
+  useEffect(() => { fetchLedger(); }, [fetchLedger]);
+
+  const handleSettlement = useCallback((record) => {
+    setSettlements((previous) => [record, ...previous.filter((item) => item.session_id !== record.session_id)].slice(0, 50));
     fetchLedger();
   }, [fetchLedger]);
 
-  const handleSettlementComplete = (newSettlement) => {
-    const payout = Number(newSettlement.payout_amount) || 0;
-    const wager = Number(newSettlement.wager_amount) || 0;
-    const profit = payout - wager;
-
-    setBalance((prev) => Number(Math.max(0, prev + profit).toFixed(2)));
-    setSettlements((prev) => [newSettlement, ...prev.slice(0, 19)]);
-  };
-
-  const handleTogglePick = (pick) => {
-    setBetPicks((prev) => {
-      const exists = prev.some(
-        (p) => p.id === pick.id || (p.matchId === pick.matchId && p.selection === pick.selection)
-      );
-      if (exists) {
-        return prev.filter(
-          (p) => p.id !== pick.id && !(p.matchId === pick.matchId && p.selection === pick.selection)
-        );
-      }
-      const withoutSameMatch = prev.filter((p) => p.matchId !== pick.matchId);
-      return [...withoutSameMatch, pick];
+  const placeAccumulator = async (amount, details = {}) => {
+    if (!session?.token) throw new Error('Sign in before placing a wager.');
+    const selections = (details.picks || []).map((pick) => ({
+      eventId: String(pick.matchId || pick.id || ''),
+      match: String(pick.match || ''), league: String(pick.league || ''),
+      outcome: String(pick.selectionName || pick.selection || ''), price: String(pick.price || 0),
+    }));
+    const idempotencyKey = `acca-${globalThis.crypto?.randomUUID?.() || Date.now()}`;
+    const response = await fetch('/api/wager-place', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-idempotency-key': idempotencyKey },
+      body: JSON.stringify({ userId, idempotencyKey, marketType: selections.length > 1 ? 'SPORTS_ACCUMULATOR' : 'SPORTS_SINGLE', stakeAmount: String(amount), oddsOrMultiplier: String(details.totalOdds || 1), selections }),
     });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Wager was rejected.');
+    const nextBalance = Number(data.availableBalance);
+    if (Number.isFinite(nextBalance)) {
+      setBalance(nextBalance);
+      const next = { ...session, balance: nextBalance };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      setSession(next);
+    }
   };
 
-  const handleRemovePick = (pickId) => {
-    setBetPicks((prev) => prev.filter((p) => p.id !== pickId));
-  };
+  const togglePick = (pick) => setPicks((previous) => {
+    const exists = previous.some((item) => item.id === pick.id);
+    return exists ? previous.filter((item) => item.id !== pick.id) : [...previous.filter((item) => item.matchId !== pick.matchId), pick];
+  });
+  const applyBoost = (odds) => { setBoost(odds); setActiveTab('cockpit'); setEngineMode('aviator'); };
+  const highestMultiplier = settlements.reduce((max, row) => Math.max(max, Number(row.multiplier) || 1), 1);
 
-  const handleClearPicks = () => {
-    setBetPicks([]);
-  };
-
-  const handleDeductStake = (amount) => {
-    setBalance((prev) => Math.max(0, Number((prev - amount).toFixed(2))));
-  };
-
-  const handleApplyAccaToFlight = (odds) => {
-    setBoostMultiplier(odds);
-    setActiveTab('cockpit');
-    setEngineMode('aviator');
-  };
-
-  const totalSettledCount = settlements.length;
-  const highestMultiplier = settlements.reduce(
-    (max, curr) => Math.max(max, Number(curr.multiplier) || 1),
-    1.0
-  );
-
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-40 shadow-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center text-white font-bold">
-              <Plane className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-base font-extrabold tracking-tight text-slate-900">
-                Match &amp; Flight Sportsbook
-              </div>
-              <div className="text-xs text-slate-500">
-                Wallet: <span className="font-mono text-slate-700">{SETTLEMENT_WALLET}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 text-xs">
-            <button
-              onClick={toggleMute}
-              className="p-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition cursor-pointer"
-              title={isMuted ? 'Unmute Sound' : 'Mute Sound'}
-            >
-              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-blue-700" />}
-            </button>
-
-            <div className="px-3.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2">
-              <DollarSign className="w-4 h-4 text-emerald-700" />
-              <div>
-                <span className="text-[10px] text-emerald-800 block leading-tight font-semibold">
-                  BALANCE
-                </span>
-                <span className="font-bold text-emerald-700 text-sm">
-                  ${balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => setIsProfileOpen(true)}
-              className="px-3 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
-            >
-              <User className="w-3.5 h-3.5" />
-              <span>{userId || 'Account'}</span>
-            </button>
-          </div>
+  return <div className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+    <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3"><span className="rounded-lg bg-blue-700 p-2 text-white"><Plane className="h-5 w-5" /></span><div className="min-w-0"><h1 className="text-base font-extrabold">Match &amp; Flight Sportsbook</h1><p className="max-w-[72vw] truncate text-xs text-slate-500 sm:max-w-none">Wallet: <span className="font-mono">{WALLET}</span></p></div></div>
+        <div className="flex items-center gap-2 sm:gap-3">
+          <button type="button" onClick={() => { sound.muted = !isMuted; setIsMuted(!isMuted); }} aria-label={isMuted ? 'Unmute sound' : 'Mute sound'} className="rounded-lg border border-slate-200 bg-slate-100 p-2">{isMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4 text-blue-700" />}</button>
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5"><span className="block text-[10px] font-semibold text-emerald-800">BALANCE</span><strong className="text-sm text-emerald-700">${balance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>
+          <button type="button" onClick={() => setProfileOpen(true)} className="flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-semibold text-white"><User className="h-4 w-4" /><span className="max-w-28 truncate">{session?.email || 'Account'}</span></button>
         </div>
-      </header>
+      </div>
+      <nav aria-label="Main sections" className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 sm:px-6">
+        {TABS.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => setActiveTab(id)} aria-current={activeTab === id ? 'page' : undefined} className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-xs font-semibold ${activeTab === id ? 'border-blue-700 text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}><Icon className="h-4 w-4" />{label}</button>)}
+      </nav>
+    </header>
 
-      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
-        <div className="flex border-b border-slate-200 gap-2 text-xs overflow-x-auto pb-1">
-          <button
-            onClick={() => setActiveTab('cockpit')}
-            className={`pb-2.5 px-3 font-semibold transition border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'cockpit'
-                ? 'border-blue-700 text-blue-700'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Plane className="w-4 h-4" /> Aviator &amp; Flight
-          </button>
-          <button
-            onClick={() => setActiveTab('football')}
-            className={`pb-2.5 px-3 font-semibold transition border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'football'
-                ? 'border-blue-700 text-blue-700'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Trophy className="w-4 h-4 text-amber-600" /> Top 5 Football (26/27)
-          </button>
-          <button
-            onClick={() => setActiveTab('odds')}
-            className={`pb-2.5 px-3 font-semibold transition border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'odds'
-                ? 'border-blue-700 text-blue-700'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Flame className="w-4 h-4 text-emerald-700" /> Sports &amp; Live Events
-          </button>
-          <button
-            onClick={() => setActiveTab('schema')}
-            className={`pb-2.5 px-3 font-semibold transition border-b-2 flex items-center gap-2 cursor-pointer whitespace-nowrap ${
-              activeTab === 'schema'
-                ? 'border-blue-700 text-blue-700'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Database className="w-4 h-4" /> Ledger Schema
-          </button>
-        </div>
+    <main className="mx-auto w-full max-w-7xl space-y-6 px-4 py-5 sm:px-6 sm:py-7">
+      {activeTab === 'cockpit' && <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section className="min-w-0 space-y-4 lg:col-span-8">
+          <div className="flex gap-2 rounded-xl border border-slate-200 bg-white p-3"><button type="button" onClick={() => setEngineMode('aviator')} className={`rounded-lg px-3 py-2 text-xs font-bold ${engineMode === 'aviator' ? 'bg-blue-700 text-white' : 'bg-slate-100'}`}><Plane className="mr-1 inline h-4 w-4" />Aviator</button><button type="button" onClick={() => setEngineMode('vector')} className={`rounded-lg px-3 py-2 text-xs font-bold ${engineMode === 'vector' ? 'bg-blue-700 text-white' : 'bg-slate-100'}`}><Activity className="mr-1 inline h-4 w-4" />Flight Curve</button></div>
+          {engineMode === 'aviator' ? <div className="flex justify-center"><AviatorEngine userId={userId} externalBalance={balance} onBalanceChange={setBalance} onSettlementComplete={handleSettlement} onOpenProfile={() => setProfileOpen(true)} boostMultiplier={boost} /></div> : <div className="space-y-4"><BettingCanvas userId={userId} wagerAmount={wagerAmount} autoCashoutMultiplier={useAutoCashout ? autoCashout : null} onSettlementComplete={handleSettlement} /><div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2"><label className="text-xs font-semibold">Stake amount<input type="number" min="1" value={wagerAmount} onChange={(e) => setWagerAmount(Math.max(1, Number(e.target.value) || 1))} className="mt-1 w-full rounded border border-slate-300 p-2" /></label><label className="text-xs font-semibold">Auto cashout multiplier<input type="number" min="1.01" step="0.1" value={autoCashout} disabled={!useAutoCashout} onChange={(e) => setAutoCashout(e.target.value)} className="mt-1 w-full rounded border border-slate-300 p-2 disabled:bg-slate-100" /></label><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={useAutoCashout} onChange={(e) => setUseAutoCashout(e.target.checked)} />Use auto cashout</label></div></div>}
+        </section>
+        <aside className="min-w-0 space-y-4 lg:col-span-4"><BetSlip picks={picks} onRemovePick={(id) => setPicks((old) => old.filter((p) => p.id !== id))} onClearPicks={() => setPicks([])} balance={balance} onDeductStake={placeAccumulator} onApplyAccaToFlight={applyBoost} /><div className="grid grid-cols-2 gap-3"><div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">SETTLED</p><strong className="text-2xl text-blue-700">{settlements.length}</strong></div><div className="rounded-xl border bg-white p-4"><p className="text-xs text-slate-500">TOP MULTIPLIER</p><strong className="text-2xl text-emerald-700">{highestMultiplier.toFixed(2)}x</strong></div></div><section className="overflow-hidden rounded-xl border bg-white"><div className="flex items-center justify-between border-b p-4"><h2 className="flex items-center gap-2 text-sm font-bold"><ShieldCheck className="h-4 w-4 text-emerald-700" />Settlement Ledger</h2><button type="button" onClick={fetchLedger} aria-label="Refresh ledger"><RefreshCw className={`h-4 w-4 ${loadingLedger ? 'animate-spin' : ''}`} /></button></div><div className="flex justify-between bg-slate-50 px-4 py-2 text-xs text-slate-500"><span>{ledgerSource}</span><span className="text-emerald-700">{session ? 'Active' : 'Sign in required'}</span></div>{settlements.length ? <ul className="max-h-80 divide-y overflow-y-auto">{settlements.map((item, index) => <li key={item.id || item.session_id || index} className="flex items-center justify-between gap-3 p-3 text-xs"><span className="truncate">{item.session_id || item.id}</span><span>{Number(item.multiplier || 1).toFixed(2)}x</span><strong>+${Number(item.payout_amount || 0).toFixed(2)}</strong></li>)}</ul> : <p className="p-8 text-center text-sm text-slate-500">No settlements recorded yet.</p>}</section></aside>
+      </div>}
+      {activeTab === 'football' && <div className="grid min-w-0 gap-5 lg:grid-cols-12"><section className="min-w-0 lg:col-span-8"><Top5FootballSim picks={picks} onTogglePick={togglePick} /></section><aside className="min-w-0 lg:col-span-4"><BetSlip picks={picks} onRemovePick={(id) => setPicks((old) => old.filter((p) => p.id !== id))} onClearPicks={() => setPicks([])} balance={balance} onDeductStake={placeAccumulator} onApplyAccaToFlight={applyBoost} /></aside></div>}
+      {activeTab === 'odds' && <div className="grid min-w-0 gap-5 lg:grid-cols-12"><section className="min-w-0 lg:col-span-8"><LiveOddsPortal userId={userId} onAccumulatorOddsChange={setBoost} /></section><aside className="min-w-0 lg:col-span-4"><BetSlip picks={picks} onRemovePick={(id) => setPicks((old) => old.filter((p) => p.id !== id))} onClearPicks={() => setPicks([])} balance={balance} onDeductStake={placeAccumulator} onApplyAccaToFlight={applyBoost} /></aside></div>}
+      {activeTab === 'schema' && <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6"><h2 className="mb-4 flex items-center gap-2 border-b pb-3 text-lg font-bold"><Database className="h-5 w-5 text-blue-700" />PostgreSQL &amp; Drizzle Ledger Schema</h2><pre className="max-w-full overflow-x-auto rounded-lg bg-slate-900 p-4 text-xs leading-relaxed text-slate-100">{`CREATE TABLE bet_settlements (...);\nCREATE TABLE financial_ledger (...);\nCREATE TABLE user_balances (...);\nCREATE TABLE bet_history (...);\nCREATE TABLE withdrawal_requests (...);`}</pre></section>}
+    </main>
 
-        {activeTab === 'cockpit' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setEngineMode('aviator')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                      engineMode === 'aviator'
-                        ? 'bg-blue-700 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    <Plane className="w-3.5 h-3.5" />
-                    Aviator
-                  </button>
-                  <button
-                    onClick={() => setEngineMode('vector')}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
-                      engineMode === 'vector'
-                        ? 'bg-blue-700 text-white'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    <Activity className="w-3.5 h-3.5" />
-                    Flight Curve
-                  </button>
-                </div>
-              </div>
-
-              {engineMode === 'aviator' ? (
-                <div className="flex justify-center">
-                  <AviatorEngine
-                    userId={userId}
-                    externalBalance={balance}
-                    onBalanceChange={(newBal) => setBalance(newBal)}
-                    onSettlementComplete={handleSettlementComplete}
-                    onOpenProfile={() => setIsProfileOpen(true)}
-                    boostMultiplier={boostMultiplier}
-                  />
-                </div>
-              ) : (
-                <div className="space-y-6">
-                  <BettingCanvas
-                    userId={userId}
-                    wagerAmount={wagerAmount}
-                    autoCashoutMultiplier={useAutoCashout ? autoCashout : null}
-                    onSettlementComplete={handleSettlementComplete}
-                  />
-
-                  <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
-                    <div className="text-xs font-bold text-slate-800 uppercase tracking-wider pb-2 border-b border-slate-200">
-                      Stake &amp; Auto Cashout
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <label className="text-xs text-slate-600 block mb-1.5 font-semibold">
-                          Wager Stake ($)
-                        </label>
-                        <div className="flex gap-2 mb-2">
-                          {[10, 25, 50, 100, 250].map((amt) => (
-                            <button
-                              key={amt}
-                              onClick={() => setWagerAmount(amt)}
-                              className={`flex-1 py-1.5 text-xs rounded-lg border transition cursor-pointer font-bold ${
-                                wagerAmount === amt
-                                  ? 'bg-blue-700 text-white border-blue-700'
-                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              ${amt}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          type="number"
-                          min="1"
-                          step="1"
-                          value={wagerAmount}
-                          onChange={(e) => setWagerAmount(Math.max(1, Number(e.target.value) || 1))}
-                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-bold"
-                        />
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="text-xs text-slate-600 font-semibold">
-                            Auto Cashout (x)
-                          </label>
-                          <button
-                            onClick={() => setUseAutoCashout(!useAutoCashout)}
-                            className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase cursor-pointer ${
-                              useAutoCashout
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {useAutoCashout ? 'ON' : 'OFF'}
-                          </button>
-                        </div>
-
-                        <div className="flex gap-2 mb-2">
-                          {['1.50', '2.00', '3.00', '5.00', '10.00'].map((mult) => (
-                            <button
-                              key={mult}
-                              onClick={() => {
-                                setAutoCashout(mult);
-                                setUseAutoCashout(true);
-                              }}
-                              className={`flex-1 py-1.5 text-xs rounded-lg border transition cursor-pointer font-bold ${
-                                useAutoCashout && autoCashout === mult
-                                  ? 'bg-emerald-600 text-white border-emerald-600'
-                                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {mult}x
-                            </button>
-                          ))}
-                        </div>
-
-                        <input
-                          type="number"
-                          step="0.10"
-                          min="1.01"
-                          value={autoCashout}
-                          onChange={(e) => setAutoCashout(e.target.value)}
-                          disabled={!useAutoCashout}
-                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 font-bold disabled:bg-slate-100"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-4 space-y-6">
-              <BetSlip
-                picks={betPicks}
-                onRemovePick={handleRemovePick}
-                onClearPicks={handleClearPicks}
-                balance={balance}
-                onDeductStake={handleDeductStake}
-                onApplyAccaToFlight={handleApplyAccaToFlight}
-              />
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">SETTLED</div>
-                  <div className="text-xl font-bold text-blue-700 mt-1">{totalSettledCount}</div>
-                </div>
-                <div className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-xs">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">TOP MULTIPLIER</div>
-                  <div className="text-xl font-bold text-emerald-700 mt-1">
-                    {highestMultiplier.toFixed(2)}x
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                <div className="p-3.5 border-b border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                      Settlement Ledger
-                    </span>
-                  </div>
-                  <button
-                    onClick={fetchLedger}
-                    className="text-slate-600 hover:text-blue-700 p-1 rounded transition cursor-pointer"
-                    title="Refresh Ledger"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingLedger ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
-
-                <div className="p-2 text-[10px] bg-slate-50 border-b border-slate-200 text-slate-500 flex justify-between px-3">
-                  <span>Source: {ledgerSource}</span>
-                  <span className="text-emerald-700 font-semibold">Active</span>
-                </div>
-
-                <div className="divide-y divide-slate-100 max-h-[360px] overflow-y-auto">
-                  {settlements.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-slate-500">
-                      No settlements recorded yet.
-                    </div>
-                  ) : (
-                    settlements.map((item, idx) => (
-                      <div key={item.id || item.session_id || idx} className="p-3 hover:bg-slate-50">
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-[10px] font-mono text-slate-600">
-                            {item.session_id || String(item.id || '').slice(0, 14)}
-                          </span>
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                            {item.status || 'SETTLED'}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-slate-600">
-                            ${Number(item.wager_amount || 0).toFixed(2)} @{' '}
-                            <strong className="text-slate-900">
-                              {Number(item.multiplier || 1).toFixed(2)}x
-                            </strong>
-                          </span>
-                          <span className="font-bold text-emerald-700">
-                            +${Number(item.payout_amount || 0).toFixed(2)}
-                          </span>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'football' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8">
-              <Top5FootballSim picks={betPicks} onTogglePick={handleTogglePick} />
-            </div>
-            <div className="lg:col-span-4 space-y-6">
-              <BetSlip
-                picks={betPicks}
-                onRemovePick={handleRemovePick}
-                onClearPicks={handleClearPicks}
-                balance={balance}
-                onDeductStake={handleDeductStake}
-                onApplyAccaToFlight={handleApplyAccaToFlight}
-              />
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'odds' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8">
-              <LiveOddsPortal userId={userId} onAccumulatorOddsChange={setBoostMultiplier} />
-            </div>
-            <div className="lg:col-span-4 space-y-6">
-              <BetSlip
-                picks={betPicks}
-                onRemovePick={handleRemovePick}
-                onClearPicks={handleClearPicks}
-                balance={balance}
-                onDeductStake={handleDeductStake}
-                onApplyAccaToFlight={handleApplyAccaToFlight}
-              />
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'schema' && (
-          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-            <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
-              <Database className="w-5 h-5 text-blue-700" />
-              <h2 className="text-base font-bold text-slate-900">
-                PostgreSQL &amp; Drizzle Ledger Schema
-              </h2>
-            </div>
-
-            <pre className="p-4 bg-slate-900 text-slate-100 rounded-lg text-xs font-mono overflow-x-auto leading-relaxed">
-{`CREATE TABLE IF NOT EXISTS bet_settlements (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    session_id VARCHAR(64) UNIQUE NOT NULL,
-    user_id VARCHAR(64) NOT NULL,
-    wager_amount NUMERIC(12, 2) NOT NULL CHECK (wager_amount >= 0),
-    multiplier NUMERIC(8, 4) NOT NULL CHECK (multiplier >= 1.0000),
-    payout_amount NUMERIC(12, 2) GENERATED ALWAYS AS (wager_amount * multiplier) STORED,
-    status VARCHAR(20) NOT NULL DEFAULT 'SETTLED',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS financial_ledger (
-    id BIGSERIAL PRIMARY KEY,
-    user_id VARCHAR(64) NOT NULL,
-    entry_type VARCHAR(32) NOT NULL,
-    amount NUMERIC(14, 4) NOT NULL,
-    hot_wallet_address TEXT,
-    gas_fee_paid NUMERIC(14, 8) DEFAULT 0,
-    tx_hash TEXT NOT NULL,
-    status VARCHAR(20) NOT NULL DEFAULT 'CONFIRMED',
-    metadata JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-);`}
-            </pre>
-          </div>
-        )}
-      </main>
-
-      <UserProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        userId={userId}
-        onUserChange={(newId) => setUserId(newId)}
-        balance={balance}
-        onBalanceChange={(newBal) => setBalance(newBal)}
-      />
-
-      <footer className="border-t border-slate-200 py-5 mt-12 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600">
-          <div>
-            Monthly $100 disbursement applies on the scheduled monthly cycle — wait for monthly $100 disbursement.
-          </div>
-          <div className="font-mono text-slate-700">
-            Wallet: {SETTLEMENT_WALLET}
-          </div>
-        </div>
-      </footer>
-    </div>
-  );
+    <footer className="mt-8 border-t bg-white px-4 py-5 text-xs text-slate-600"><div className="mx-auto flex max-w-7xl flex-wrap justify-between gap-3"><span>Sign in to sync your account and ledger.</span><span className="break-all font-mono">Wallet: {WALLET}</span></div></footer>
+    <UserProfileModal isOpen={profileOpen} onClose={() => setProfileOpen(false)} userId={userId} onUserChange={setUserId} balance={balance} onBalanceChange={setBalance} onRefreshLedger={fetchLedger} />
+  </div>;
 }

@@ -1,59 +1,35 @@
 @import "tailwindcss";
 
 :root {
-  --bg-page: #070b08;
-  --bg-surface: #0d1510;
-  --bg-subtle: #132018;
-  --border-soft: #1f3527;
-  --text-primary: #f1f5f9;
-  --text-secondary: #94a3b8;
-
-  /* Sovereign Vault & Betting Palette */
-  --primary: #10b981;
-  --primary-hover: #059669;
-  --primary-soft: rgba(16, 185, 129, 0.12);
-  --primary-border: rgba(16, 185, 129, 0.35);
-
-  --secondary: #34d399;
-  --secondary-hover: #10b981;
-  --secondary-soft: rgba(52, 211, 153, 0.12);
-
-  --accent-amber: #f59e0b;
-  --accent-amber-soft: rgba(245, 158, 11, 0.14);
-  --danger: #ef4444;
-  --on-primary: #04120b;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: #0f172a;
+  background: #f8fafc;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --primary: #1d4ed8;
+  --primary-dark: #1e40af;
+  --success: #047857;
+  --border-soft: #e2e8f0;
 }
 
-body {
-  margin: 0;
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-}
+* { box-sizing: border-box; }
+html { min-width: 320px; min-height: 100%; }
+body { min-width: 320px; min-height: 100vh; margin: 0; overflow-x: hidden; }
+button, input, select, textarea { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #60a5fa; outline-offset: 2px; }
+pre { max-width: 100%; white-space: pre; }
+img, canvas, svg { max-width: 100%; }
 
 h1, h2, h3, .font-heading {
-  font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, sans-serif;
   letter-spacing: -0.015em;
 }
 
-.bet-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-soft);
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-}
-
-.odd-pill {
-  background: var(--primary-soft);
-  color: var(--secondary);
-  border: 1px solid var(--primary-border);
-  border-radius: 8px;
-  font-weight: 700;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.odd-pill:hover:not(:disabled) {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
+@media (max-width: 640px) {
+  body { font-size: 15px; }
+  button { min-height: 40px; }
+  canvas { touch-action: manipulation; }
 }
