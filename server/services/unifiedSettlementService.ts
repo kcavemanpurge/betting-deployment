@@ -73,98 +73,23 @@ export class UnifiedSettlementService {
       throw new Error('SETTLEMENT_INVALID_AMOUNT');
     }
 
-    const client = await this.db.connect();
+    const hotWallet = this.resolveHotWallet(rail);
+    const metadataPayload = JSON.stringify({
+      settlementId,
+      rail,
+      destinationAddress,
+      solanaProgramId: this.config.solanaProgramId,
+      smartChainContractAddress: this.config.smartChainContractAddress,
+      smartChainId: this.config.smartChainId,
+    });
+
+    // 1. Atomically reserve withdrawal balance and insert a PENDING ledger row before chain dispatch
+    const reserveClient = await this.db.connect();
     try {
-      await client.query('BEGIN');
-
-      // 1. Reject duplicate settlementId attempts (anti-replay / anti-arbitrage)
-      const existing = await client.query(
-        `SELECT id, tx_hash, status
-         FROM financial_ledger
-         WHERE metadata->>'settlementId' = $1
-         LIMIT 1`,
-        [settlementId]
-      );
-      if (existing.rows.length > 0) {
-        await client.query('ROLLBACK');
-        throw new Error(`DUPLICATE_SETTLEMENT_ID:${settlementId}`);
-      }
-
-      // 2. Lock and verify balance for withdrawals before any external chain dispatch
-      if (actionType === 'WITHDRAWAL') {
-        const balRes = await client.query(
-          `SELECT available_balance::numeric AS available_balance
-           FROM user_balances
-           WHERE user_id = $1
-           FOR UPDATE`,
-          [userId]
-        );
-        if (balRes.rows.length === 0) {
-          await client.query('ROLLBACK');
-          throw new Error('USER_BALANCE_NOT_FOUND');
-        }
-        const currentBalance = Number(balRes.rows[0].available_balance);
-        if (currentBalance < amount) {
-          await client.query('ROLLBACK');
-          throw new Error('INSUFFICIENT_BALANCE');
-        }
-      }
-
-      await client.query('COMMIT');
-    } catch (err) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        // Ignore rollback error if transaction already aborted
-      }
-      throw err;
-    } finally {
-      client.release();
-    }
-
-    // 3. Execute adapter settlement once pre-checks & balance lock validation passed
-    let txRef = '';
-    let feePaid = '0';
-
-    if (rail === 'SOLANA') {
-      const solRes = await this.adapters.settleSolanaContract({
-        userSolanaAddress: destinationAddress,
-        hotWalletSolanaAddress: this.config.hotWalletSolanaAddress,
-        programId: this.config.solanaProgramId,
-        amount: amount.toString(),
-        settlementId,
-      });
-      txRef = solRes.signature;
-      feePaid = solRes.feeSol;
-    } else if (rail === 'SMART_CHAIN') {
-      const evmRes = await this.adapters.settleSmartChainContract({
-        userEvmAddress: destinationAddress,
-        hotWalletEvmAddress: this.config.hotWalletEvmAddress,
-        contractAddress: this.config.smartChainContractAddress,
-        chainId: this.config.smartChainId,
-        amount: amount.toString(),
-        settlementId,
-      });
-      txRef = evmRes.txHash;
-      feePaid = evmRes.gasWei;
-    } else {
-      const hwRes = await this.adapters.hotWalletDispatch({
-        to: destinationAddress,
-        amount: amount.toString(),
-        rail,
-        referenceId: settlementId,
-      });
-      txRef = hwRes.txHash;
-      feePaid = hwRes.gasFee;
-    }
-
-    // 4. Commit ledger entry and debit balance atomically
-    const ledgerClient = await this.db.connect();
-    try {
-      await ledgerClient.query('BEGIN');
+      await reserveClient.query('BEGIN');
 
       if (actionType === 'WITHDRAWAL') {
-        const updated = await ledgerClient.query(
+        const debited = await reserveClient.query(
           `UPDATE user_balances
            SET available_balance = available_balance - $2,
                updated_at = NOW()
@@ -173,42 +98,128 @@ export class UnifiedSettlementService {
            RETURNING available_balance`,
           [userId, amount]
         );
-        if (updated.rowCount === 0) {
-          await ledgerClient.query('ROLLBACK');
-          throw new Error('INSUFFICIENT_BALANCE_ON_COMMIT');
+        if (debited.rowCount === 0) {
+          await reserveClient.query('ROLLBACK');
+          throw new Error('INSUFFICIENT_BALANCE');
         }
       }
 
-      await ledgerClient.query(
+      await reserveClient.query(
         `INSERT INTO financial_ledger
-           (user_id, entry_type, amount, hot_wallet_address, gas_fee_paid, tx_hash, status, metadata)
-         VALUES ($1, $2, $3, $4, $5, $6, 'CONFIRMED', $7::jsonb)`,
-        [
-          userId,
-          actionType,
-          amount,
-          this.resolveHotWallet(rail),
-          Number(feePaid) || 0,
-          txRef,
-          JSON.stringify({
-            settlementId,
-            rail,
-            rawFee: feePaid,
-            destinationAddress,
-            solanaProgramId: this.config.solanaProgramId,
-            smartChainContractAddress: this.config.smartChainContractAddress,
-            smartChainId: this.config.smartChainId,
-          }),
-        ]
+           (settlement_id, user_id, entry_type, amount, hot_wallet_address, gas_fee_paid, tx_hash, status, metadata)
+         VALUES ($1, $2, $3, $4, $5, 0, '', 'PENDING', $6::jsonb)`,
+        [settlementId, userId, actionType, amount, hotWallet, metadataPayload]
       );
 
-      await ledgerClient.query('COMMIT');
-      return { settlementId, txRef, status: 'CONFIRMED' };
-    } catch (err) {
-      await ledgerClient.query('ROLLBACK');
+      await reserveClient.query('COMMIT');
+    } catch (err: unknown) {
+      try {
+        await reserveClient.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure on already-aborted transaction
+      }
+      const pgCode = (err as { code?: string })?.code;
+      if (pgCode === '23505') {
+        throw new Error(`DUPLICATE_SETTLEMENT_ID:${settlementId}`);
+      }
       throw err;
     } finally {
-      ledgerClient.release();
+      reserveClient.release();
+    }
+
+    // 2. Dispatch to the target chain adapter after balance lock/reservation is committed
+    let txRef = '';
+    let feePaid = '0';
+
+    try {
+      if (rail === 'SOLANA') {
+        const solRes = await this.adapters.settleSolanaContract({
+          userSolanaAddress: destinationAddress,
+          hotWalletSolanaAddress: this.config.hotWalletSolanaAddress,
+          programId: this.config.solanaProgramId,
+          amount: amount.toString(),
+          settlementId,
+        });
+        txRef = solRes.signature;
+        feePaid = solRes.feeSol;
+      } else if (rail === 'SMART_CHAIN') {
+        const evmRes = await this.adapters.settleSmartChainContract({
+          userEvmAddress: destinationAddress,
+          hotWalletEvmAddress: this.config.hotWalletEvmAddress,
+          contractAddress: this.config.smartChainContractAddress,
+          chainId: this.config.smartChainId,
+          amount: amount.toString(),
+          settlementId,
+        });
+        txRef = evmRes.txHash;
+        feePaid = evmRes.gasWei;
+      } else {
+        const hwRes = await this.adapters.hotWalletDispatch({
+          to: destinationAddress,
+          amount: amount.toString(),
+          rail,
+          referenceId: settlementId,
+        });
+        txRef = hwRes.txHash;
+        feePaid = hwRes.gasFee;
+      }
+    } catch (dispatchErr) {
+      // Compensate/refund reserved withdrawal balance if dispatch failed before broadcast
+      const refundClient = await this.db.connect();
+      try {
+        await refundClient.query('BEGIN');
+        if (actionType === 'WITHDRAWAL') {
+          await refundClient.query(
+            `UPDATE user_balances
+             SET available_balance = available_balance + $2,
+                 updated_at = NOW()
+             WHERE user_id = $1`,
+            [userId, amount]
+          );
+        }
+        await refundClient.query(
+          `UPDATE financial_ledger
+           SET status = 'FAILED',
+               metadata = metadata || $2::jsonb
+           WHERE settlement_id = $1`,
+          [
+            settlementId,
+            JSON.stringify({
+              error: dispatchErr instanceof Error ? dispatchErr.message : String(dispatchErr),
+            }),
+          ]
+        );
+        await refundClient.query('COMMIT');
+      } finally {
+        refundClient.release();
+      }
+      throw dispatchErr;
+    }
+
+    // 3. Finalize ledger row as CONFIRMED with tx_hash
+    const finalizeClient = await this.db.connect();
+    try {
+      await finalizeClient.query('BEGIN');
+      await finalizeClient.query(
+        `UPDATE financial_ledger
+         SET tx_hash = $2,
+             gas_fee_paid = $3,
+             status = 'CONFIRMED',
+             metadata = metadata || $4::jsonb
+         WHERE settlement_id = $1`,
+        [settlementId, txRef, Number(feePaid) || 0, JSON.stringify({ rawFee: feePaid })]
+      );
+      await finalizeClient.query('COMMIT');
+      return { settlementId, txRef, status: 'CONFIRMED' };
+    } catch (err) {
+      try {
+        await finalizeClient.query('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
+    } finally {
+      finalizeClient.release();
     }
   }
 }
