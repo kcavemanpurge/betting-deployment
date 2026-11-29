@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Activity, RefreshCw, ExternalLink, ShieldCheck, Trash2, Layers, History } from 'lucide-react';
 
-const WALLET_ANCHOR = '4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m';
+const WALLET_ANCHOR =
 const STORAGE_KEY = 'sovereign_sports_slip_history_v1';
 
 function loadPersistedRecords() {
