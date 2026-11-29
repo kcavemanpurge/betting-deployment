@@ -1,7 +1,6 @@
+import crypto from 'node:crypto';
 import { Pool } from '@neondatabase/serverless';
 import { getDatabase } from '@netlify/database';
-
-const DEFAULT_SETTLEMENT_WALLET = '4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m';
 
 let pool;
 
@@ -10,243 +9,261 @@ function getPool() {
 
   try {
     const db = getDatabase();
-    if (db && db.pool) {
+    if (db?.pool) {
       pool = db.pool;
       return pool;
     }
   } catch {
-    // Fall back to explicit environment connection string
+    // Fall back to an explicit PostgreSQL connection string.
   }
 
   const connectionString =
     process.env.DATABASE_URL ||
     process.env.NETLIFY_DATABASE_URL ||
     process.env.POSTGRES_URL;
-
-  if (!connectionString) {
-    throw new Error('DATABASE_URL_NOT_CONFIGURED');
-  }
+  if (!connectionString) throw new Error('DATABASE_URL_NOT_CONFIGURED');
 
   pool = new Pool({ connectionString });
   return pool;
 }
 
-export async function handler(event) {
-  const corsHeaders = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Content-Type': 'application/json',
+const json = (statusCode, body) => ({
+  statusCode,
+  headers: {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  },
+  body: JSON.stringify(body),
+});
+
+function getHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return '';
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target && typeof value === 'string') return value.trim();
+  }
+  return '';
+}
+
+const VALID_OUTCOMES = new Set(['WON', 'LOST', 'CRASHED', 'VOID']);
+
+function isTrustedSettlementCaller(context, headers) {
+  const identityUser = context?.clientContext?.user;
+  const roles = Array.isArray(identityUser?.app_metadata?.roles)
+    ? identityUser.app_metadata.roles
+    : [];
+  const hasPrivilegedRole = roles.includes('admin') || roles.includes('settlement_worker');
+
+  const expected = process.env.SETTLEMENT_SERVICE_KEY || '';
+  const provided =
+    getHeader(headers, 'x-settlement-key') ||
+    getHeader(headers, 'authorization').replace(/^Bearer\s+/i, '');
+  const expectedBytes = Buffer.from(expected);
+  const providedBytes = Buffer.from(provided);
+  const hasValidServiceKey =
+    expectedBytes.length > 0 &&
+    expectedBytes.length === providedBytes.length &&
+    crypto.timingSafeEqual(expectedBytes, providedBytes);
+
+  return hasPrivilegedRole || hasValidServiceKey;
+}
+
+async function getSettlementReplay(client, wager, idempotencyKey, requestedOutcome) {
+  const replay = await client.query(
+    `SELECT id, idempotency_key, session_id, user_id, wager_amount, multiplier,
+            payout_amount, status, created_at
+     FROM bet_settlements
+     WHERE idempotency_key = $1`,
+    [idempotencyKey]
+  );
+  if (replay.rows.length === 0) return null;
+
+  if (wager.outcome !== requestedOutcome) return { conflict: true };
+  const balance = await client.query(
+    'SELECT available_balance FROM user_balances WHERE user_id = $1',
+    [wager.user_id]
+  );
+  return {
+    idempotentReplay: true,
+    ok: true,
+    settlement: replay.rows[0],
+    wager: {
+      id: wager.id,
+      outcome: wager.outcome,
+      payout_amount: wager.payout_amount,
+    },
+    availableBalance: balance.rows[0]?.available_balance ?? null,
   };
+}
 
-  if (event.httpMethod === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers: corsHeaders,
-      body: '',
-    };
+export async function handler(event, context) {
+  if (event.httpMethod !== 'POST') return json(405, { error: 'METHOD_NOT_ALLOWED' });
+  if (!isTrustedSettlementCaller(context, event.headers)) {
+    return json(403, { error: 'FORBIDDEN_SETTLEMENT_AUTHORITY' });
+  }
+  if (typeof event.body === 'string' && event.body.length > 16000) {
+    return json(413, { error: 'REQUEST_TOO_LARGE' });
   }
 
-  const settlementWallet = (
-    process.env.NETLIFY_ODDS_WALLET_ADDRESS ||
-    process.env.HOT_WALLET_ADDRESS ||
-    DEFAULT_SETTLEMENT_WALLET
-  ).trim();
-
-  if (event.httpMethod === 'GET') {
-    const targetUserId = event.queryStringParameters?.userId?.trim();
-    const activePool = getPool();
-    const client = await activePool.connect();
-
-    try {
-      let query = `
-        SELECT id, session_id, user_id, wager_amount, multiplier, payout_amount, status, created_at
-        FROM bet_settlements
-      `;
-      const params = [];
-
-      if (targetUserId) {
-        query += ` WHERE user_id = $1`;
-        params.push(targetUserId);
-      }
-
-      query += ` ORDER BY created_at DESC LIMIT 50`;
-      const res = await client.query(query, params);
-
-      return {
-        statusCode: 200,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          ok: true,
-          settlements: res.rows,
-          settlementWallet,
-          source: 'POSTGRES_LEDGER',
-        }),
-      };
-    } catch (err) {
-      return {
-        statusCode: 500,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          ok: false,
-          error: 'LEDGER_QUERY_FAILED',
-          detail: err instanceof Error ? err.message : 'UNKNOWN_ERROR',
-        }),
-      };
-    } finally {
-      client.release();
-    }
-  }
-
-  if (event.httpMethod !== 'POST') {
-    return {
-      statusCode: 405,
-      headers: corsHeaders,
-      body: JSON.stringify({ ok: false, error: 'METHOD_NOT_ALLOWED' }),
-    };
-  }
-
+  let payload;
   try {
-    const payload = JSON.parse(event.body || '{}');
-    const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : '';
-    const userId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
-    const numWager = Number(payload.wagerAmount);
-    const numMultiplier = Number(payload.multiplier);
-    const triggerType =
-      typeof payload.triggerType === 'string' && payload.triggerType.trim()
-        ? payload.triggerType.trim()
-        : 'SETTLEMENT';
-    const rail = typeof payload.rail === 'string' ? payload.rail.trim().toUpperCase() : 'HOT_WALLET';
-    const txRef =
-      typeof payload.txHash === 'string' && payload.txHash.trim()
-        ? payload.txHash.trim()
-        : `settle_${sessionId}`;
+    payload = event.body ? JSON.parse(event.body) : {};
+  } catch {
+    return json(400, { error: 'INVALID_JSON_BODY' });
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return json(400, { error: 'INVALID_JSON_BODY' });
+  }
 
-    if (!sessionId || !userId || payload.wagerAmount === undefined || payload.multiplier === undefined) {
-      return {
-        statusCode: 400,
-        headers: corsHeaders,
-        body: JSON.stringify({ ok: false, error: 'MISSING_REQUIRED_PAYLOAD_FIELDS' }),
-      };
-    }
+  const wagerId = String(payload.wagerId ?? payload.wager_id ?? '').trim();
+  const requestedSessionId = String(payload.sessionId ?? payload.session_id ?? '').trim();
+  const outcome = String(payload.outcome ?? '').trim().toUpperCase();
+  if (!wagerId || wagerId.length > 32) return json(400, { error: 'WAGER_ID_REQUIRED' });
+  if (requestedSessionId.length > 64) return json(400, { error: 'INVALID_SESSION_ID' });
+  if (!VALID_OUTCOMES.has(outcome)) return json(400, { error: 'INVALID_OUTCOME' });
 
-    if (
-      !Number.isFinite(numWager) ||
-      numWager <= 0 ||
-      !Number.isFinite(numMultiplier) ||
-      numMultiplier < 1.0
-    ) {
-      return {
-        statusCode: 400,
-        headers: corsHeaders,
-        body: JSON.stringify({ ok: false, error: 'INVALID_NUMERIC_PARAMETERS' }),
-      };
-    }
+  let client;
+  try {
+    client = await getPool().connect();
+    await client.query('BEGIN');
 
-    const activePool = getPool();
-    const client = await activePool.connect();
-
-    try {
-      await client.query('BEGIN');
-
-      const checkRes = await client.query(
-        'SELECT id FROM bet_settlements WHERE session_id = $1 FOR UPDATE',
-        [sessionId]
-      );
-
-      if (checkRes.rows.length > 0) {
-        await client.query('ROLLBACK');
-        return {
-          statusCode: 409,
-          headers: corsHeaders,
-          body: JSON.stringify({ ok: false, error: 'SESSION_ALREADY_SETTLED' }),
-        };
-      }
-
-      const computedPayout = Number((numWager * numMultiplier).toFixed(4));
-
-      const insertRes = await client.query(
-        `INSERT INTO bet_settlements (session_id, user_id, wager_amount, multiplier, status)
-         VALUES ($1, $2, $3, $4, 'SETTLED')
-         ON CONFLICT (session_id) DO NOTHING
-         RETURNING id, payout_amount, created_at`,
-        [sessionId, userId, numWager.toFixed(2), numMultiplier.toFixed(4)]
-      );
-
-      if (insertRes.rows.length === 0) {
-        await client.query('ROLLBACK');
-        return {
-          statusCode: 409,
-          headers: corsHeaders,
-          body: JSON.stringify({ ok: false, error: 'SESSION_ALREADY_SETTLED' }),
-        };
-      }
-
-      const record = insertRes.rows[0];
-      const payoutNum =
-        record.payout_amount !== null && record.payout_amount !== undefined
-          ? Number(record.payout_amount)
-          : computedPayout;
-
-      await client.query(
-        `INSERT INTO user_balances (user_id, promo_balance, profit_balance, updated_at)
-         VALUES ($1, 0, $2, NOW())
-         ON CONFLICT (user_id)
-         DO UPDATE SET
-           profit_balance = user_balances.profit_balance + EXCLUDED.profit_balance,
-           updated_at = NOW()`,
-        [userId, payoutNum.toFixed(4)]
-      );
-
-      await client.query(
-        `INSERT INTO financial_ledger
-           (user_id, entry_type, amount, hot_wallet_address, gas_fee_paid, tx_hash, status, metadata)
-         VALUES ($1, 'WIN_SETTLEMENT', $2, $3, 0, $4, 'CONFIRMED', $5::jsonb)`,
-        [
-          userId,
-          payoutNum.toFixed(4),
-          settlementWallet,
-          txRef,
-          JSON.stringify({
-            sessionId,
-            wagerAmount: numWager,
-            multiplier: numMultiplier,
-            triggerType,
-            rail,
-            settlementWallet,
-          }),
-        ]
-      );
-
-      await client.query('COMMIT');
-
-      return {
-        statusCode: 200,
-        headers: corsHeaders,
-        body: JSON.stringify({
-          ok: true,
-          settlementId: record.id,
-          payoutAmount: payoutNum.toFixed(2),
-          settlementWallet,
-          timestamp: record.created_at,
-          ledger: 'POSTGRES_LEDGER',
-        }),
-      };
-    } catch (dbErr) {
+    // Wager stake, odds, owner and current state are authoritative in this locked row.
+    const wagerResult = await client.query(
+      `SELECT id, user_id, stake_amount, odds_or_multiplier, payout_amount, outcome
+       FROM bet_history
+       WHERE id::text = $1
+       FOR UPDATE`,
+      [wagerId]
+    );
+    if (wagerResult.rows.length === 0) {
       await client.query('ROLLBACK');
-      throw dbErr;
-    } finally {
-      client.release();
+      return json(404, { error: 'WAGER_NOT_FOUND' });
     }
+    const wager = wagerResult.rows[0];
+
+    // One deterministic key per wager makes duplicate settlement attempts safe.
+    const idempotencyKey = `settle:wager:${wager.id}`;
+    const resolvedSessionId = requestedSessionId || `wager_${wager.id}`;
+    const existing = await getSettlementReplay(client, wager, idempotencyKey, outcome);
+    if (existing) {
+      await client.query('COMMIT');
+      return existing.conflict
+        ? json(409, { error: 'SETTLEMENT_REQUEST_CONFLICT' })
+        : json(200, existing);
+    }
+
+    if (wager.outcome !== 'PENDING') {
+      await client.query('ROLLBACK');
+      return json(409, { error: 'WAGER_ALREADY_SETTLED', currentOutcome: wager.outcome });
+    }
+
+    // Compute using PostgreSQL NUMERIC, not JavaScript floating-point arithmetic.
+    const updatedWager = await client.query(
+      `UPDATE bet_history
+       SET outcome = $2,
+           payout_amount = CASE
+             WHEN $2 = 'WON' THEN ROUND(stake_amount * odds_or_multiplier, 4)
+             WHEN $2 = 'VOID' THEN stake_amount
+             ELSE 0
+           END
+       WHERE id = $1
+         AND outcome = 'PENDING'
+       RETURNING id, user_id, stake_amount, odds_or_multiplier, payout_amount, outcome`,
+      [wager.id, outcome]
+    );
+    if (updatedWager.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return json(409, { error: 'WAGER_SETTLEMENT_CONFLICT' });
+    }
+
+    const settledWager = updatedWager.rows[0];
+    const status = outcome === 'VOID' ? 'REJECTED' : 'SETTLED';
+    const inserted = await client.query(
+      `INSERT INTO bet_settlements (
+         idempotency_key, session_id, user_id, wager_amount, multiplier, payout_amount, status
+       )
+       VALUES ($1, $2, $3, $4::numeric, $5::numeric, $6::numeric, $7)
+       RETURNING id, idempotency_key, session_id, user_id, wager_amount,
+                 multiplier, payout_amount, status, created_at`,
+      [
+        idempotencyKey,
+        resolvedSessionId,
+        wager.user_id,
+        settledWager.stake_amount,
+        settledWager.odds_or_multiplier,
+        settledWager.payout_amount,
+        status,
+      ]
+    );
+
+    // Credit only inside the same transaction as wager mutation and settlement insert.
+    const balance = await client.query(
+      `UPDATE user_balances
+       SET available_balance = available_balance + $2::numeric,
+           updated_at = NOW()
+       WHERE user_id = $1
+       RETURNING available_balance`,
+      [wager.user_id, settledWager.payout_amount]
+    );
+    if (balance.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return json(404, { error: 'USER_BALANCE_NOT_FOUND' });
+    }
+
+    await client.query('COMMIT');
+    return json(200, {
+      ok: true,
+      idempotentReplay: false,
+      settlement: inserted.rows[0],
+      wager: settledWager,
+      availableBalance: balance.rows[0].available_balance,
+    });
   } catch (error) {
-    return {
-      statusCode: 500,
-      headers: corsHeaders,
-      body: JSON.stringify({
-        ok: false,
-        error: 'SETTLEMENT_FAILED',
-        detail: error instanceof Error ? error.message : 'UNKNOWN_ERROR',
-      }),
-    };
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback errors after a failed statement or closed connection.
+      }
+    }
+
+    if (error?.code === '23505') {
+      // A concurrent request may have committed between lookup and insert.
+      try {
+        const replayClient = await getPool().connect();
+        try {
+          const wagerResult = await replayClient.query(
+            `SELECT id, user_id, payout_amount, outcome
+             FROM bet_history
+             WHERE id::text = $1`,
+            [wagerId]
+          );
+          const wager = wagerResult.rows[0];
+          if (wager) {
+            const replay = await getSettlementReplay(
+              replayClient,
+              wager,
+              `settle:wager:${wager.id}`,
+              outcome
+            );
+            if (replay) {
+              return replay.conflict
+                ? json(409, { error: 'SETTLEMENT_REQUEST_CONFLICT' })
+                : json(200, replay);
+            }
+          }
+        } finally {
+          replayClient.release();
+        }
+      } catch (replayError) {
+        console.error('settle replay lookup error:', replayError);
+      }
+      return json(409, { error: 'DUPLICATE_SETTLEMENT' });
+    }
+
+    console.error('settle error:', error);
+    return json(500, { error: 'SETTLEMENT_FAILED' });
+  } finally {
+    client?.release();
   }
 }

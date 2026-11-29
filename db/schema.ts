@@ -14,25 +14,21 @@ import {
   boolean,
   date,
 } from "drizzle-orm/pg-core";
-import { sql } from "drizzle-orm";
 
 export const betSettlements = pgTable(
   "bet_settlements",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }).notNull().unique(),
     sessionId: varchar("session_id", { length: 64 }).notNull().unique(),
     userId: varchar("user_id", { length: 64 }).notNull(),
-    wagerAmount: numeric("wager_amount", { precision: 12, scale: 2 }).notNull(),
-    multiplier: numeric("multiplier", { precision: 8, scale: 4 }).notNull(),
-    payoutAmount: numeric("payout_amount", { precision: 12, scale: 2 })
-      .generatedAlwaysAs(sql`wager_amount * multiplier`)
-      .$type<string>(),
+    wagerAmount: numeric("wager_amount", { precision: 18, scale: 4 }).notNull(),
+    multiplier: numeric("multiplier", { precision: 10, scale: 4 }).notNull(),
+    payoutAmount: numeric("payout_amount", { precision: 18, scale: 4 }).notNull().default("0"),
     status: varchar("status", { length: 20 }).notNull().default("SETTLED"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
   },
-  (table) => [
-    index("idx_user_settlements").on(table.userId, table.status),
-  ]
+  (table) => [index("idx_user_settlements").on(table.userId, table.status)]
 );
 
 export const financialLedger = pgTable(
@@ -49,24 +45,19 @@ export const financialLedger = pgTable(
     metadata: jsonb("metadata").default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
   },
-  (table) => [
-    index("idx_financial_ledger_user").on(table.userId, table.entryType),
-  ]
+  (table) => [index("idx_financial_ledger_user").on(table.userId, table.entryType)]
 );
 
-export const userProfiles = pgTable(
-  "user_profiles",
-  {
-    userId: varchar("user_id", { length: 64 }).primaryKey(),
-    email: varchar("email", { length: 255 }).notNull().unique(),
-    fullName: varchar("full_name", { length: 160 }).notNull(),
-    kycHash: varchar("kyc_hash", { length: 128 }).notNull().unique(),
-    withdrawalWallet: varchar("withdrawal_wallet", { length: 128 }).notNull(),
-    kycLocked: boolean("kyc_locked").notNull().default(true),
-    metadata: jsonb("metadata").notNull().default({}),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  }
-);
+export const userProfiles = pgTable("user_profiles", {
+  userId: varchar("user_id", { length: 64 }).primaryKey(),
+  email: varchar("email", { length: 255 }).notNull().unique(),
+  fullName: varchar("full_name", { length: 160 }).notNull(),
+  kycHash: varchar("kyc_hash", { length: 128 }).notNull().unique(),
+  withdrawalWallet: varchar("withdrawal_wallet", { length: 128 }).notNull(),
+  kycLocked: boolean("kyc_locked").notNull().default(true),
+  metadata: jsonb("metadata").notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const userBalances = pgTable(
   "user_balances",
@@ -77,6 +68,7 @@ export const userBalances = pgTable(
     lockedProfitBalance: numeric("locked_profit_balance", { precision: 14, scale: 4 }).notNull().default("0"),
     dailySpendUsed: numeric("daily_spend_used", { precision: 14, scale: 4 }).notNull().default("0"),
     spendDate: date("spend_date").notNull().defaultNow(),
+    availableBalance: numeric("available_balance", { precision: 18, scale: 4 }).notNull().default("1000.0000"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
   }
 );
@@ -86,6 +78,8 @@ export const betHistory = pgTable(
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
     userId: varchar("user_id", { length: 64 }).notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 128 }),
+    requestHash: varchar("request_hash", { length: 64 }),
     marketType: varchar("market_type", { length: 24 }).notNull(),
     stakeAmount: numeric("stake_amount", { precision: 14, scale: 4 }).notNull(),
     usedPromo: numeric("used_promo", { precision: 14, scale: 4 }).notNull().default("0"),
@@ -96,9 +90,7 @@ export const betHistory = pgTable(
     selections: jsonb("selections").notNull().default([]),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [
-    index("idx_bet_history_user").on(table.userId, table.createdAt),
-  ]
+  (table) => [index("idx_bet_history_user").on(table.userId, table.createdAt)]
 );
 
 export const withdrawalRequests = pgTable(
@@ -118,20 +110,15 @@ export const withdrawalRequests = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
   },
-  (table) => [
-    index("idx_withdrawal_requests_user").on(table.userId, table.status),
-  ]
+  (table) => [index("idx_withdrawal_requests_user").on(table.userId, table.status)]
 );
 
-export const footballLeagues2627 = pgTable(
-  "football_leagues_2627",
-  {
-    leagueCode: text("league_code").primaryKey(),
-    leagueName: text("league_name").notNull(),
-    country: text("country").notNull(),
-    season: text("season").notNull().default("2026/2027"),
-  }
-);
+export const footballLeagues2627 = pgTable("football_leagues_2627", {
+  leagueCode: text("league_code").primaryKey(),
+  leagueName: text("league_name").notNull(),
+  country: text("country").notNull(),
+  season: text("season").notNull().default("2026/2027"),
+});
 
 export const footballTeams2627 = pgTable(
   "football_teams_2627",
@@ -139,19 +126,17 @@ export const footballTeams2627 = pgTable(
     id: serial("id").primaryKey(),
     leagueCode: text("league_code").notNull().references(() => footballLeagues2627.leagueCode),
     teamName: text("team_name").notNull(),
-    rating: integer("rating").notNull().default(75),
-    wins: integer("wins").notNull().default(0),
-    draws: integer("draws").notNull().default(0),
-    losses: integer("losses").notNull().default(0),
-    points: integer("points").notNull().default(0),
+    rating: integer("sim_rating").notNull().default(75),
+    wins: integer("sim_wins").notNull().default(0),
+    draws: integer("sim_draws").notNull().default(0),
+    losses: integer("sim_losses").notNull().default(0),
+    points: integer("sim_points").notNull().default(0),
   },
-  (table) => [
-    unique("uq_league_team").on(table.leagueCode, table.teamName),
-  ]
+  (table) => [unique("uq_league_team").on(table.leagueCode, table.teamName)]
 );
 
 export const footballMatches2627 = pgTable(
-  "football_matches_2627",
+  "football_sim_matches_2627",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
     leagueCode: text("league_code").notNull().references(() => footballLeagues2627.leagueCode),
@@ -160,11 +145,8 @@ export const footballMatches2627 = pgTable(
     homeGoals: integer("home_goals").notNull(),
     awayGoals: integer("away_goals").notNull(),
     oddsWallet: text("odds_wallet").notNull().default("4AB1u2f16V1Vno2fzN4GTN41MTSWjW4E3ViN4bg3qA4m"),
-    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    index("idx_football_matches_league").on(table.leagueCode, table.recordedAt),
-  ]
+    recordedAt: timestamp("simulated_at", { withTimezone: true }).notNull().defaultNow(),
+  }
 );
 
 export type BetSettlement = typeof betSettlements.$inferSelect;
