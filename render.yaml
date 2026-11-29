@@ -12,8 +12,6 @@ services:
         sync: false
       - key: ODDS_API_KEY
         sync: false
-      - key: SETTLEMENT_SERVICE_KEY
-        generateValue: true
       - key: WITHDRAWAL_APPROVAL_SECRET
         generateValue: true
       - key: FRONTEND_ORIGIN
@@ -25,9 +23,6 @@ services:
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
     autoDeploy: true
-    envVars:
-      - key: VITE_API_BASE_URL
-        sync: false
     routes:
       - type: rewrite
         source: /api/*
