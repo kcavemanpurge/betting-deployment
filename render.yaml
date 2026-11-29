@@ -1,11 +1,32 @@
 services:
   - type: web
+    name: sovereign-bet-api
+    runtime: node
+    plan: starter
+    buildCommand: npm ci
+    startCommand: npm run start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ODDS_API_KEY
+        sync: false
+      - key: WITHDRAWAL_APPROVAL_SECRET
+        generateValue: true
+      - key: FRONTEND_ORIGIN
+        sync: false
+
+  - type: web
     name: sovereign-bet
     runtime: static
     buildCommand: npm ci && npm run build
     staticPublishPath: ./dist
     autoDeploy: true
     routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://sovereign-bet-api.onrender.com/api/:splat
       - type: rewrite
         source: /.netlify/functions/*
         destination: https://taupe-dodol-7b4e10.netlify.app/.netlify/functions/:splat
