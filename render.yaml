@@ -7,6 +7,9 @@ services:
     autoDeploy: true
     routes:
       - type: rewrite
+        source: /.netlify/functions/*
+        destination: https://taupe-dodol-7b4e10.netlify.app/.netlify/functions/*
+      - type: rewrite
         source: /*
         destination: /index.html
     headers:
