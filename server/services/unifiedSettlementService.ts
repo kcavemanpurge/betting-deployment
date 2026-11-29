@@ -1,5 +1,5 @@
 // server/services/unifiedSettlementService.ts
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 
 export type SettlementRail = 'HOT_WALLET' | 'SOLANA' | 'SMART_CHAIN';
 export type SettlementActionType = 'WIN_SETTLEMENT' | 'WITHDRAWAL';
@@ -56,6 +56,22 @@ export class UnifiedSettlementService {
     return this.config.hotWalletAddress;
   }
 
+  private formatNumeric4(raw: string | number): string {
+    const val = typeof raw === 'number' ? raw : Number(String(raw).trim());
+    if (!Number.isFinite(val)) {
+      throw new Error('SETTLEMENT_INVALID_NUMERIC');
+    }
+    return val.toFixed(4);
+  }
+
+  private async safeRollback(client: PoolClient): Promise<void> {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback failure on already-aborted or closed transaction
+    }
+  }
+
   public async executeAlignedSettlement(params: {
     settlementId: string;
     userId: string;
@@ -73,6 +89,7 @@ export class UnifiedSettlementService {
       throw new Error('SETTLEMENT_INVALID_AMOUNT');
     }
 
+    const amountFormatted = this.formatNumeric4(amount);
     const hotWallet = this.resolveHotWallet(rail);
     const metadataPayload = JSON.stringify({
       settlementId,
@@ -91,12 +108,12 @@ export class UnifiedSettlementService {
       if (actionType === 'WITHDRAWAL') {
         const debited = await reserveClient.query(
           `UPDATE user_balances
-           SET available_balance = available_balance - $2,
+           SET available_balance = available_balance - $2::numeric,
                updated_at = NOW()
            WHERE user_id = $1
-             AND available_balance >= $2
+             AND available_balance >= $2::numeric
            RETURNING available_balance`,
-          [userId, amount]
+          [userId, amountFormatted]
         );
         if (debited.rowCount === 0) {
           await reserveClient.query('ROLLBACK');
@@ -107,17 +124,13 @@ export class UnifiedSettlementService {
       await reserveClient.query(
         `INSERT INTO financial_ledger
            (settlement_id, user_id, entry_type, amount, hot_wallet_address, gas_fee_paid, tx_hash, status, metadata)
-         VALUES ($1, $2, $3, $4, $5, 0, '', 'PENDING', $6::jsonb)`,
-        [settlementId, userId, actionType, amount, hotWallet, metadataPayload]
+         VALUES ($1, $2, $3, $4::numeric, $5, 0::numeric, '', 'PENDING', $6::jsonb)`,
+        [settlementId, userId, actionType, amountFormatted, hotWallet, metadataPayload]
       );
 
       await reserveClient.query('COMMIT');
     } catch (err: unknown) {
-      try {
-        await reserveClient.query('ROLLBACK');
-      } catch {
-        // Ignore rollback failure on already-aborted transaction
-      }
+      await this.safeRollback(reserveClient);
       const pgCode = (err as { code?: string })?.code;
       if (pgCode === '23505') {
         throw new Error(`DUPLICATE_SETTLEMENT_ID:${settlementId}`);
@@ -137,7 +150,7 @@ export class UnifiedSettlementService {
           userSolanaAddress: destinationAddress,
           hotWalletSolanaAddress: this.config.hotWalletSolanaAddress,
           programId: this.config.solanaProgramId,
-          amount: amount.toString(),
+          amount: amountFormatted,
           settlementId,
         });
         txRef = solRes.signature;
@@ -148,7 +161,7 @@ export class UnifiedSettlementService {
           hotWalletEvmAddress: this.config.hotWalletEvmAddress,
           contractAddress: this.config.smartChainContractAddress,
           chainId: this.config.smartChainId,
-          amount: amount.toString(),
+          amount: amountFormatted,
           settlementId,
         });
         txRef = evmRes.txHash;
@@ -156,7 +169,7 @@ export class UnifiedSettlementService {
       } else {
         const hwRes = await this.adapters.hotWalletDispatch({
           to: destinationAddress,
-          amount: amount.toString(),
+          amount: amountFormatted,
           rail,
           referenceId: settlementId,
         });
@@ -171,10 +184,10 @@ export class UnifiedSettlementService {
         if (actionType === 'WITHDRAWAL') {
           await refundClient.query(
             `UPDATE user_balances
-             SET available_balance = available_balance + $2,
+             SET available_balance = available_balance + $2::numeric,
                  updated_at = NOW()
              WHERE user_id = $1`,
-            [userId, amount]
+            [userId, amountFormatted]
           );
         }
         await refundClient.query(
@@ -190,6 +203,9 @@ export class UnifiedSettlementService {
           ]
         );
         await refundClient.query('COMMIT');
+      } catch (refundErr) {
+        await this.safeRollback(refundClient);
+        throw refundErr;
       } finally {
         refundClient.release();
       }
@@ -203,20 +219,16 @@ export class UnifiedSettlementService {
       await finalizeClient.query(
         `UPDATE financial_ledger
          SET tx_hash = $2,
-             gas_fee_paid = $3,
+             gas_fee_paid = $3::numeric,
              status = 'CONFIRMED',
              metadata = metadata || $4::jsonb
          WHERE settlement_id = $1`,
-        [settlementId, txRef, Number(feePaid) || 0, JSON.stringify({ rawFee: feePaid })]
+        [settlementId, txRef, this.formatNumeric4(feePaid || '0'), JSON.stringify({ rawFee: feePaid })]
       );
       await finalizeClient.query('COMMIT');
       return { settlementId, txRef, status: 'CONFIRMED' };
     } catch (err) {
-      try {
-        await finalizeClient.query('ROLLBACK');
-      } catch {
-        // Ignore rollback failure
-      }
+      await this.safeRollback(finalizeClient);
       throw err;
     } finally {
       finalizeClient.release();
@@ -228,14 +240,14 @@ export class UnifiedSettlementService {
 export const createDefaultAdapters = (): ChainSettlementAdapters => ({
   async hotWalletDispatch({ referenceId }) {
     const txHash = `0xhw_${Date.now().toString(16)}_${Math.random().toString(16).substring(2, 8)}_${referenceId.slice(-6)}`;
-    return { txHash, gasFee: '0.00021' };
+    return { txHash, gasFee: '0.0002' };
   },
   async settleSolanaContract({ settlementId }) {
     const signature = `sol_sig_${Date.now()}_${Math.random().toString(36).substring(2, 10)}_${settlementId.slice(-6)}`;
-    return { signature, feeSol: '0.000005' };
+    return { signature, feeSol: '0.0001' };
   },
   async settleSmartChainContract({ settlementId }) {
     const txHash = `0xevm_${Date.now().toString(16)}_${Math.random().toString(16).substring(2, 10)}_${settlementId.slice(-6)}`;
-    return { txHash, gasWei: '21000' };
+    return { txHash, gasWei: '0.0000' };
   },
 });
