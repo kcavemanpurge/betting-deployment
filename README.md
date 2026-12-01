@@ -1,57 +1,58 @@
-# Sovereign Betting & Financial Settlement Platform
+# Sovereign Bet (standalone scaffold)
 
-A high-performance sovereign betting engine, 5-league virtual sports simulator, and low-latency financial settlement platform built on Netlify Edge CDN, Netlify Serverless Functions, PostgreSQL (Neon / Netlify Database), and Stripe Issuing.
+This directory is independent of any previous project tree. It contains a static Firebase Hosting client and an Express/PostgreSQL API, including a server-side European football odds ingester and a withdrawal review queue.
 
-## System Architecture
+## Money and trust boundaries
 
-| Component | Target Hosting / Environment | Tooling & Build Command |
-|---|---|---|
-| **Frontend Simulation** | Netlify Edge CDN | Vite + React + HTML5 Canvas (`npm run build`) |
-| **Serverless Functions** | Netlify Functions (`netlify/functions/`) | Node.js / TypeScript Serverless Engine |
-| **Financial & Bet Ledger** | PostgreSQL Managed Database | Drizzle ORM + Connection Pooler |
-| **Card Issuing & Wallet** | Stripe API Rails | Virtual Visa/MasterCard Provisioning |
-| **Mobile Deployment Node** | Termux / AlmaLinux Container | Git CLI + Netlify CLI (`deploy.sh`) |
+- Monetary values in PostgreSQL are `BIGINT` units where 1 unit is `0.0001` of a currency unit. API amounts are decimal strings with at most four fractional digits; the server converts them to `BigInt`.
+- The first verified Google/Firebase identity receives one $1,000.0000 promo grant. Promo principal and withdrawable winnings are separate buckets.
+- All wager debits and settlements lock rows and commit with ledger entries in one SQL transaction. Idempotency keys are mandatory for write endpoints.
+- Aviator round state, multiplier, crash point, and wager settlement are server-owned. A round seed commitment is public before betting and the seed is revealed only after the round crashes.
+- The browser never creates balances, odds, fixtures, round outcomes, or settlement results. The database starts without live fixtures or markets; the server ingests upcoming and live fixtures plus complete 1X2 odds from The Odds API when `ODDS_API_KEY` is configured.
+- The frontend's local Aviator curve is preview-only. Virtual Football (VFS) uses the seeded `football_leagues_2627` and `football_teams_2627` tables; server-generated results are transactionally recorded in `football_sim_matches_2627` with standings updates. Its pitch animation is visual, and VFS practice matches have no odds or wagering.
+- The VFS roster is the user-provided 2026/2027 dataset. It is simulation data, not a claim that those teams are verified real-world season participants. `football_teams` and `football_team_season_stats` remain separate optional real-world directory tables.
+- Football settlement is restricted to Firebase custom-claim admins (`admin: true`).
+- Withdrawal requests are limited to withdrawable funds, enforce a $100.0000 minimum, and enter `PENDING_ADMIN_REVIEW`. Funds are reserved in a serializable PostgreSQL transaction with an idempotent ledger entry. This endpoint queues requests only; it does not broadcast a Solana transaction or make a pending request withdrawable again automatically.
+- The payout queue pins the official Solana USDT mint. `SOLANA_RPC_URL` is reserved for a separately deployed/reviewed settlement worker; no hot-wallet secret is needed or accepted by this API.
 
-## Key Capabilities
+## Local setup
 
-1. **Deterministic HTML5 Aviator & Flight Arena**:
-   - Zero-latency Canvas trajectory graph with dynamic scanlines, acceleration curve, and real-time multiplier calculations.
-   - Procedural Web Audio API sound generator with zero external asset dependencies (synthesized sine-wave climb, dual-harmonic settlement chord, white-noise glitch on vector collapse).
-   - Dual-vector betting (`VECTOR 01` manual cashout & `VECTOR 02` auto-cashout triggers).
+1. Use Node.js 20+ and PostgreSQL 14+.
+2. Copy `.env.example` to `.env`; set `DATABASE_URL`, `FIREBASE_PROJECT_ID`, and `ODDS_API_KEY`. The Firebase Web SDK values can be retrieved from the selected Firebase Web App and stored in `.env`; they are client configuration, not service credentials.
+3. Run `npm run migrate` on both fresh and existing installations. It bootstraps `server/db.sql` and applies the versioned feed, league-directory, VFS, and event-history migrations/seeds transactionally.
+4. Run `npm install`, `npm run check`, then `npm run dev`.
+5. Open `http://localhost:3000`. Configure Firebase Web values in `.env` for Google sign-in; the server must independently verify ID tokens. The feed worker polls the Premier League, La Liga, Serie A, Bundesliga, and Ligue 1 for live/upcoming odds using `ODDS_QUEUE_POLL_INTERVAL_MS` (60 seconds in `.env.example`) and syncs recent score/results hourly by default. Set `ODDS_RESULTS_SYNC_INTERVAL_MS` between 60000 and 86400000 to change the results interval. If `ODDS_API_KEY` is absent, ingestion logs that it is disabled and the board remains empty.
 
-2. **5-League Virtual Football Simulator (`virtualFiveLeagueSim.ts`)**:
-   - Seeded, deterministic multi-league match sequence generator independent of external odds APIs.
-   - Team rating matrix (`sim_rating`), scoreline evaluator (`home_goals` vs. `away_goals`), and automated standings updater across `football_leagues_2627` and `football_teams_2627`.
+### Google sign-in
 
-3. **Stripe Issuing & Vault Financial Ledger**:
-   - Real-time virtual card provisioning and 3DS verification handling (`stripe-wallet.js`, `stripe-webhook.js`).
-   - Unified balance breakdown tracking `promo_balance` ($1,000 grant allocation) vs. `profit_balance` (eligible settled winnings).
-   - Solana / Smart Chain withdrawal ledger with explicit `user_wallet` capture, idempotency keys, and `PENDING_MANUAL_APPROVAL` audit queue.
+The browser configuration is generated from `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. In the selected Console project, Google sign-in is enabled. Add any custom site host (and `localhost` for local work) under **Authentication → Settings → Authorized domains**. The API accepts only verified Google identities; its first account initialization grants the one-time promo in PostgreSQL. The current server only verifies ID tokens using Google's public signing keys and the configured project ID; it does not need a Firebase service-account private key.
 
-4. **Atomic Backend Settlement Engine (`netlify/functions/settle.js`)**:
-   - Server-side WORM (Write Once, Read Many) settlement gatekeeper.
-   - Strict `FOR UPDATE` PostgreSQL transaction locks enforcing single-session idempotency and eliminating double-settlement vectors.
-   - Auto-computed payout execution updating `bet_settlements`, `financial_ledger`, and `user_balances`.
+### Virtual Football and practice visuals
 
-5. **Deploy-Time Database Migrations**:
-   - Pre-compiled Drizzle ORM migrations under `netlify/database/migrations/`.
-   - Dual-version schema migrations (`create_bet_settlements` and `add_unified_settlement_and_football`).
-   - Indexes on `(user_id, status)` and `(user_id, entry_type)` for sub-millisecond query performance.
+The VFS migration seeds all five provided leagues and 96 teams. Match generation is a verified-account action; scores, recent match history, goal difference, and standings come from PostgreSQL. The SVG pitch animation is local decoration only, and the VFS results have no odds or balance integration. The Aviator curve can still show a local preview when the API is offline.
 
-## Local Development
+The server serves `public/` during local development and exposes `/api/health`. `GET /api/state` and `GET /api/vfs/state` are public; account fields are included only for a valid bearer token. Write operations require a verified Google identity.
 
-```bash
-# Install dependencies
-npm install
+## API
 
-# Start development server
-npm run dev
+- `GET /api/state` returns current unexpired football fixtures/markets, the current Aviator round, server time, and (when authenticated) the user's balances. Upcoming and in-play events come from The Odds API; in-play feed data older than 15 minutes is hidden. Market odds older than 15 minutes are hidden and cannot be wagered. The Sport Events view filters to upcoming fixtures; Live Events filters to in-play fixtures.
+- `GET /api/vfs/state` returns the seeded VFS leagues, SQL-calculated standings, and up to 50 most recent persisted results per league. VFS does not call an external sports or odds provider.
+- `POST /api/vfs/simulate` body: `{ "leagueCode": "EPL" | "LALIGA" | "SERIEA" | "BUNDESLIGA" | "LIGUE1" }`; requires a verified Google identity and `Idempotency-Key`. Server-generated practice scores, match history, team ratings, and standings commit atomically. This practice endpoint does not place wagers or mutate balances.
+- `GET /api/wagers/me` returns the authenticated user's 50 most recent football and Aviator wagers, including status, stake, payout, and settlement details.
+- `GET /api/wallet/ledger/me` returns the authenticated user's 50 most recent persisted ledger entries, including promo/withdrawable deltas and linked wager or withdrawal status.
+- `POST /api/wallet/withdraw` body: `{ "amount": "100.0000", "destinationAddress": "<Solana public key>" }`; requires `Idempotency-Key` and a verified Google identity. A successful response means queued for admin review, not paid. There is no guaranteed review or network-settlement ETA.
+- `POST /api/wager/football` body: `{ "marketId": "<uuid>", "stake": "10.0000" }`; requires `Idempotency-Key`.
+- `POST /api/settle/football` body: `{ "fixtureId": "<uuid>", "result": "HOME" | "DRAW" | "AWAY" }`; requires an admin token and `Idempotency-Key`.
+- `POST /api/wager/aviator` body: `{ "stake": "10.0000", "autoCashout": "2.0000" }`; `autoCashout` is optional and requires `Idempotency-Key`.
+- `POST /api/cashout/aviator` body: `{ "wagerId": "<uuid>" }`; cashout is computed against the locked, current server round.
+- `GET /ws/aviator` streams public round updates. Configure `wsUrl` in `public/config.js` for a separately hosted API.
 
-# Generate database migrations via Drizzle Kit
-npm run db:generate
+## Sports data providers
 
-# Execute database migrations
-npm run db:migrate
+- Real-world sports fixtures, in-play event status, and odds use The Odds API through the server-only `ODDS_API_KEY`. `/odds` powers the upcoming/live markets; `/scores` is polled hourly for available recent scores. Each odds/result observation is appended to PostgreSQL `football_event_snapshots`, including provider event ID, UTC event day, capture time, status, odds or score, and derived result. This retains history beyond the provider's short results lookback; it does not settle wagers. VFS remains sourced only from its SQL simulation tables. Flashscore is not integrated: this repository has no authorized Flashscore API/database endpoint or credentials, and does not scrape its website.
 
-# Mirror repository across accounts
-npm run migrate:repo
+## Firebase Hosting
+
+The deployment target is the Firebase Hosting site `gen-lang-client-0423539302.web.app` in project `Gemini Project2` (`gen-lang-client-0423539302`). `.firebaserc` and `npm run deploy:hosting` select this project; its default site ID equals the project ID. A Firebase Web App registration is a separate client configuration, not a Hosting destination. The current project's Hosting auto-configuration returns app ID `1:230943506015:web:fdb6028dba099bebb7e5ea`; if a different Web App registration is intended, register it in this same Firebase project and replace the public Firebase web values without changing the Hosting target. Install the Firebase CLI (`npm install -g firebase-tools`) and run `firebase login` with an account that has deploy permission. Set `PUBLIC_API_BASE_URL` and `PUBLIC_WS_URL` to the deployed API values in `.env`, run `npm run config:public`, then `npm run deploy:hosting`. The frontend preview can load without an API, but authenticated balances and live wagering remain unavailable until the separate API and PostgreSQL database are deployed.
+
+Firebase Hosting serves only the frontend. Deploy the API separately (for example to Render) with PostgreSQL connectivity and outbound access to The Odds API. Set `ODDS_API_KEY` as a server-only secret and `ALLOWED_ORIGINS` to the exact Hosting origin. Never put database credentials, feed keys, admin credentials, or payout keys in `public/` or `.env.example`.
