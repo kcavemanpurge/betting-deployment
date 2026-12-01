@@ -1,0 +1,62 @@
+import 'dotenv/config';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Pool } from 'pg';
+
+async function main(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('DATABASE_URL must be configured.');
+
+  const pool = new Pool({ connectionString, max: 1 });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('sovereign-bet-migrations'))");
+    const schemaPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'db.sql');
+    await client.query(await readFile(schemaPath, 'utf8'));
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    for (const version of [
+      '001_feed_and_withdrawals',
+      '002_league_directory',
+      '003_virtual_football_2627',
+      '004_football_event_history'
+    ]) {
+      const applied = await client.query(
+        'SELECT 1 FROM schema_migrations WHERE version = $1',
+        [version]
+      );
+      if (applied.rowCount) {
+        console.log(`Migration ${version} already applied.`);
+        continue;
+      }
+
+      const migrationPath = path.join(
+        path.dirname(fileURLToPath(import.meta.url)),
+        'migrations',
+        `${version}.sql`
+      );
+      await client.query(await readFile(migrationPath, 'utf8'));
+      await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [version]);
+      console.log(`Applied migration ${version}.`);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+void main().catch((error: unknown) => {
+  console.error('[MIGRATION] Failed to apply database migration.', error);
+  process.exitCode = 1;
+});
