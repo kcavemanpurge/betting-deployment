@@ -64,6 +64,15 @@
           <span><strong id="hub-market-count">0</strong> MARKETS AVAILABLE</span>
           <span>VFS <strong id="hub-vfs-status">CONNECTING</strong></span>
         </div>
+        <section class="hub-picks" aria-labelledby="hub-picks-title">
+          <div class="hub-picks-heading">
+            <div><p class="eyebrow">FEATURED PRICES</p><h2 id="hub-picks-title">League favourites</h2></div>
+            <a href="#market-board" data-open-view="markets">All odds &amp; markets →</a>
+          </div>
+          <div id="hub-quick-picks" class="quick-picks-grid">
+            <p class="empty-state">Loading featured selections…</p>
+          </div>
+        </section>
         <div class="hub-destinations">
           <a class="hub-card hub-card-featured" href="#market-board" data-open-view="markets">
             <span class="hub-card-icon">▤</span><small>LIVE SERVICE</small><strong>Market Board</strong>
@@ -110,10 +119,16 @@
                 <path d="M 40 30 V 380 M 140 30 V 380 M 240 30 V 380 M 340 30 V 380 M 440 30 V 380 M 540 30 V 380 M 640 30 V 380 M 740 30 V 380 M 840 30 V 380 M 940 30 V 380" />
                 <path d="M 20 80 H 980 M 20 140 H 980 M 20 200 H 980 M 20 260 H 980 M 20 320 H 980 M 20 380 H 980" />
               </g>
+                <g class="flight-sector-markers" aria-hidden="true">
+                  <path d="M 110 350 H 300 M 110 350 L 248 212 M 300 350 L 438 212 M 438 212 L 576 74" />
+                  <text x="54" y="346">SECTOR 01</text>
+                  <text x="310" y="284">SECTOR 02</text>
+                  <text x="590" y="112">SECTOR 03</text>
+                </g>
               <path id="flight-path" class="flight-path" d="" />
               <circle id="flight-point" class="flight-point" cx="0" cy="0" r="0" />
               <g id="flight-plane" class="flight-plane" aria-hidden="true">
-                <path d="M 0 0 L 18 -5 L 34 -3 L 48 -10 L 52 -7 L 43 0 L 52 7 L 48 10 L 34 3 L 18 5 Z" />
+                  <path d="M 0 0 L 17 -4 L 31 -4 L 48 -14 L 54 -12 L 43 -2 L 60 0 L 43 2 L 54 12 L 48 14 L 31 4 L 17 4 Z" />
               </g>
             </svg>
             <div class="multiplier">
@@ -214,6 +229,7 @@
         <div class="vfs-controls">
           <label for="vfs-league">LEAGUE
             <select id="vfs-league">
+              <option value="">All leagues</option>
               <option value="EPL">Premier League</option>
               <option value="LALIGA">La Liga</option>
               <option value="SERIEA">Serie A</option>
@@ -229,7 +245,7 @@
           <button id="toggle-league-table" class="button button-outline" type="button" aria-expanded="false" aria-controls="league-source">View league table</button>
         </div>
         <p id="vfs-message" class="vfs-message" role="status">Waiting for the server to schedule the next match.</p>
-        <p class="small-note">Fast view accelerates visuals only. The server betting countdown and settlement timing are unchanged.</p>
+        <p class="small-note">Each league matchday runs every fixture together; league kickoffs are staggered by one minute and each match simulates for 10 minutes. Fast view accelerates visuals only.</p>
         <p id="vfs-empty" class="empty-state">Waiting for the first scheduled match.</p>
         <div id="vfs-events" class="event-list"></div>
         <section class="module-history" aria-labelledby="vfs-history-title">
@@ -386,7 +402,7 @@
           <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place an account-funded wager.</p>
         </form>
         <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong>        <small>Select an event price or VFS outcome to get started.</small></div>
-        <p class="parlay-note">Accumulator bets are not available yet. Add one selection at a time.</p>
+        <p class="parlay-note">VFS accumulators support 2–10 different matches. Sportsbook tickets remain single-selection.</p>
       </div>
       <div class="rail-footer"><span>SECURE SERVER SETTLEMENT</span><span>UTC · <strong id="rail-clock">--:--:--</strong></span></div>
     </aside>

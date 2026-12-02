@@ -12,6 +12,7 @@ import {
   parseUnits,
   placeAviatorWager,
   placeFootballWager,
+  placeVirtualFootballAccumulator,
   placeVirtualFootballWager,
   settleFootballFixture,
   validateIdempotencyKey
@@ -76,6 +77,13 @@ const footballSettlementSchema = z.object({
 const virtualFootballWagerSchema = z.object({
   roundId: z.string().uuid(),
   marketId: z.string().uuid(),
+  stake: z.string().max(32)
+}).strict();
+const virtualFootballAccumulatorSchema = z.object({
+  selections: z.array(z.object({
+    roundId: z.string().uuid(),
+    marketId: z.string().uuid()
+  }).strict()).min(2).max(10),
   stake: z.string().max(32)
 }).strict();
 
@@ -410,6 +418,7 @@ export function createApiRouter(
       );
       const roundsResult = await pool.query<{
         round_id: string;
+        matchday_id: string;
         league_code: string;
         league_name: string;
         home_team: string;
@@ -435,7 +444,7 @@ export function createApiRouter(
           status: string;
         }>;
       }>(
-        `SELECT r.round_id, r.league_code, l.league_name, r.home_team, r.away_team,
+        `SELECT r.round_id, r.matchday_id, r.league_code, l.league_name, r.home_team, r.away_team,
                 r.status, r.home_odds_x10000, r.draw_odds_x10000, r.away_odds_x10000,
                 r.betting_closes_at, r.started_at, r.settles_at, r.settled_at,
                 r.home_goals, r.away_goals, r.result_selection,
@@ -455,9 +464,7 @@ export function createApiRouter(
            FROM vfs_markets m WHERE m.round_id = r.round_id
          ) vm ON TRUE
          WHERE r.status IN ('BETTING', 'RUNNING')
-            OR (r.status = 'SETTLED' AND r.settled_at >= NOW() - INTERVAL '24 hours')
-         ORDER BY CASE WHEN r.status IN ('BETTING', 'RUNNING') THEN 0 ELSE 1 END,
-                  r.created_at DESC
+         ORDER BY r.league_code, r.betting_closes_at, r.home_team
          LIMIT 100`
       );
       res.json({
@@ -465,6 +472,7 @@ export function createApiRouter(
         leagues: leagueResult.rows,
         rounds: roundsResult.rows.map((round) => ({
           round_id: round.round_id,
+          matchday_id: round.matchday_id,
           league_code: round.league_code,
           league_name: round.league_name,
           home_team: round.home_team,
@@ -795,7 +803,7 @@ export function createApiRouter(
       if (!typeResult.success) throw new DomainError('Choose a valid wager history type.', 400);
       const result = await pool.query<{
         wager_id: string;
-        wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS';
+        wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR';
         status: string;
         selection_key: string | null;
         stake_units: string;
@@ -812,6 +820,7 @@ export function createApiRouter(
         line_x10000: string | null;
         team_key: string | null;
         cashout_offer_units: string | null;
+        accumulator_summary: string | null;
       }>(
         `SELECT w.wager_id, w.wager_type, w.status, w.selection_key,
                 w.stake_units, w.payout_units, w.odds_x10000,
@@ -823,6 +832,7 @@ export function createApiRouter(
                 COALESCE(fm.market_key, vm.market_key) AS market_key,
                 COALESCE(fm.line_x10000, vm.line_x10000) AS line_x10000,
                 COALESCE(fm.team_key, vm.team_key) AS team_key,
+                accumulator.leg_summary AS accumulator_summary,
                 CASE WHEN w.wager_type = 'FOOTBALL' AND w.status = 'OPEN'
                           AND f.status = 'LIVE' AND fm.status = 'OPEN'
                           AND fm.updated_at >= NOW() - INTERVAL '2 minutes'
@@ -840,7 +850,16 @@ export function createApiRouter(
          LEFT JOIN vfs_rounds vr ON vr.round_id = w.vfs_round_id
          LEFT JOIN vfs_markets vm ON vm.vfs_market_id = w.vfs_market_id
          LEFT JOIN football_leagues_2627 l ON l.league_code = vr.league_code
-         WHERE w.user_id = $1 AND ($2::TEXT IS NULL OR w.wager_type = $2)
+         LEFT JOIN LATERAL (
+           SELECT STRING_AGG(vr_leg.home_team || ' vs ' || vr_leg.away_team, ', '
+                             ORDER BY vr_leg.betting_closes_at) AS leg_summary
+           FROM vfs_accumulator_legs leg
+           JOIN vfs_rounds vr_leg ON vr_leg.round_id = leg.vfs_round_id
+           WHERE leg.wager_id = w.wager_id
+         ) accumulator ON w.wager_type = 'ACCUMULATOR'
+         WHERE w.user_id = $1
+           AND ($2::TEXT IS NULL OR w.wager_type = $2
+                OR ($2 = 'VFS' AND w.wager_type = 'ACCUMULATOR'))
          ORDER BY w.placed_at DESC
          LIMIT 50`,
         [identity.uid, typeResult.data ?? null]
@@ -851,7 +870,9 @@ export function createApiRouter(
           wager_type: wager.wager_type,
           status: wager.status,
           selection_key: wager.selection_key,
-          selection_label: wager.market_key && wager.selection_key
+          selection_label: wager.wager_type === 'ACCUMULATOR'
+            ? wager.accumulator_summary ?? 'Virtual football accumulator'
+            : wager.market_key && wager.selection_key
             ? marketSelectionLabel(
                 wager.market_key,
                 wager.selection_key,
@@ -999,6 +1020,23 @@ export function createApiRouter(
         userId: identity.uid,
         roundId: body.roundId,
         marketId: body.marketId,
+        stake: body.stake,
+        idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+      });
+      res.status(201).json({ wager });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/wager/vfs/accumulator', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const body = parseBody(virtualFootballAccumulatorSchema, req.body);
+      parseUnits(body.stake);
+      const wager = await placeVirtualFootballAccumulator(pool, {
+        userId: identity.uid,
+        selections: body.selections,
         stake: body.stake,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
       });

@@ -419,6 +419,7 @@ test('withdrawal reserves only withdrawable funds in a serializable ledger trans
             token_mint: OFFICIAL_SOLANA_USDT_MINT,
             status: 'PENDING_ADMIN_REVIEW',
             request_hash: 'hash',
+            dispatch_nonce: 'dispatch-nonce-1',
             created_at: new Date('2026-11-20T08:00:00.000Z')
           }],
           rowCount: 1
@@ -439,6 +440,7 @@ test('withdrawal reserves only withdrawable funds in a serializable ledger trans
 
   assert.equal(result.status, 'PENDING_ADMIN_REVIEW');
   assert.equal(result.amount, '100.0000');
+  assert.equal(result.dispatchNonce, 'dispatch-nonce-1');
   assert.ok(statements.some(({ sql }) => sql.includes('BEGIN ISOLATION LEVEL SERIALIZABLE')));
   const debit = statements.find(({ sql }) => sql.includes(
     'SET withdrawable_balance = withdrawable_balance -'

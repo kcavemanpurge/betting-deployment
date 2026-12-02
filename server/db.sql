@@ -216,9 +216,19 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     destination_address TEXT NOT NULL,
     token_mint TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'PENDING_ADMIN_REVIEW'
-        CHECK (status = 'PENDING_ADMIN_REVIEW'),
+        CHECK (status IN (
+            'PENDING_ADMIN_REVIEW',
+            'APPROVED_PENDING_DISPATCH',
+            'DISPATCHED',
+            'CONFIRMED',
+            'FAILED',
+            'REJECTED'
+        )),
     idempotency_key TEXT NOT NULL,
     request_hash CHAR(64) NOT NULL,
+    dispatch_nonce UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    dispatch_signature TEXT,
+    dispatch_error TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, idempotency_key)
 );

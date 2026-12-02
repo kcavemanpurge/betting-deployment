@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { settleVirtualFootballWagers } from './settlement.js';
 import {
@@ -8,17 +8,19 @@ import {
   type VirtualFootballLeagueCode
 } from './virtualFootball.js';
 
-export const VFS_BETTING_WINDOW_MS = 30_000;
-export const VFS_MATCH_DURATION_MS = 12_000;
+export const VFS_BETTING_WINDOW_MS = 60_000;
+export const VFS_MATCH_DURATION_MS = 10 * 60_000;
 const VFS_POLL_INTERVAL_MS = 1_000;
 
-interface TeamPairRow extends QueryResultRow {
-  home_id: number;
-  home_team: string;
-  home_rating: number;
-  away_id: number;
-  away_team: string;
-  away_rating: number;
+export interface VirtualFootballTeam {
+  id: number;
+  team_name: string;
+  sim_rating: number;
+}
+
+interface PlayedPairRow extends QueryResultRow {
+  home_team_id: number;
+  away_team_id: number;
 }
 
 interface ActiveRoundRow extends QueryResultRow {
@@ -30,6 +32,70 @@ interface ActiveRoundRow extends QueryResultRow {
   away_rating: number;
   betting_closed: boolean;
   match_complete: boolean;
+  started_at: Date | null;
+}
+
+function pairKey(firstId: number, secondId: number): string {
+  return firstId < secondId ? `${firstId}:${secondId}` : `${secondId}:${firstId}`;
+}
+
+export function generateVirtualFootballFixtureSlate(
+  teams: readonly VirtualFootballTeam[],
+  previousPairs: readonly { home_team_id: number; away_team_id: number }[],
+  random: () => number = () => randomInt(0, 2 ** 32) / (2 ** 32)
+): Array<{ home: VirtualFootballTeam; away: VirtualFootballTeam }> {
+  if (teams.length < 2 || teams.length % 2 !== 0 ||
+      new Set(teams.map((team) => team.id)).size !== teams.length) {
+    throw new Error('A virtual football matchday requires a unique, even-sized team roster.');
+  }
+  const played = new Set(previousPairs.map(({ home_team_id, away_team_id }) =>
+    pairKey(home_team_id, away_team_id)
+  ));
+  const shuffle = <T>(values: T[]): T[] => {
+    const shuffled = [...values];
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(Math.max(0, Math.min(0.999999999, random())) * (index + 1));
+      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex]!, shuffled[index]!];
+    }
+    return shuffled;
+  };
+  const search = (
+    remaining: VirtualFootballTeam[],
+    fixtures: Array<{ home: VirtualFootballTeam; away: VirtualFootballTeam }>
+  ): Array<{ home: VirtualFootballTeam; away: VirtualFootballTeam }> | null => {
+    if (!remaining.length) return fixtures;
+
+    let homeIndex = 0;
+    let fewestOptions = Number.POSITIVE_INFINITY;
+    let candidates: VirtualFootballTeam[] = [];
+    for (let index = 0; index < remaining.length; index += 1) {
+      const options = remaining.filter((team, candidateIndex) =>
+        candidateIndex !== index && !played.has(pairKey(remaining[index]!.id, team.id))
+      );
+      if (options.length < fewestOptions) {
+        homeIndex = index;
+        fewestOptions = options.length;
+        candidates = options;
+      }
+    }
+    if (!candidates.length) return null;
+
+    const home = remaining[homeIndex]!;
+    const nextRemaining = remaining.filter((_, index) => index !== homeIndex);
+    for (const away of shuffle(candidates)) {
+      const result = search(
+        nextRemaining.filter((team) => team.id !== away.id),
+        [...fixtures, { home, away }]
+      );
+      if (result) return result;
+    }
+    return null;
+  };
+  const fixtureSlate = search(shuffle([...teams]), []);
+  if (!fixtureSlate) {
+    throw new Error('Unable to build a full virtual football matchday without repeating a fixture.');
+  }
+  return fixtureSlate;
 }
 
 export function calculateVirtualFootballOdds(
@@ -125,115 +191,135 @@ export async function advanceVirtualFootballLeague(
     );
     const activeResult = await client.query<ActiveRoundRow>(
       `SELECT round_id, status, home_team_id, away_team_id, home_rating, away_rating,
+              started_at,
               betting_closes_at <= NOW() AS betting_closed,
               settles_at <= NOW() AS match_complete
        FROM vfs_rounds
        WHERE league_code = $1 AND status IN ('BETTING', 'RUNNING')
+       ORDER BY betting_closes_at, round_id
        FOR UPDATE`,
       [leagueCode]
     );
-    const activeRound = activeResult.rows[0];
+    const activeRounds = activeResult.rows;
 
-    if (!activeRound) {
-      const pairResult = await client.query<TeamPairRow>(
-        `SELECT home.id AS home_id, home.team_name AS home_team,
-                home.sim_rating AS home_rating, away.id AS away_id,
-                away.team_name AS away_team, away.sim_rating AS away_rating
-         FROM football_teams_2627 home
-         JOIN football_teams_2627 away
-           ON away.league_code = home.league_code AND away.id <> home.id
-         WHERE home.league_code = $1
-         ORDER BY random()
-         LIMIT 1`,
+    if (!activeRounds.length) {
+      const teamsResult = await client.query<VirtualFootballTeam & QueryResultRow>(
+        `SELECT id, team_name, sim_rating
+         FROM football_teams_2627
+         WHERE league_code = $1
+         ORDER BY id`,
         [leagueCode]
       );
-      const pair = pairResult.rows[0];
-      if (!pair) throw new Error(`No virtual football teams are available for ${leagueCode}.`);
-      const odds = calculateVirtualFootballOdds(pair.home_rating, pair.away_rating);
-      const newRound = await client.query<{ round_id: string }>(
-        `INSERT INTO vfs_rounds
-          (league_code, home_team_id, away_team_id, home_team, away_team,
-           home_rating, away_rating, home_odds_x10000, draw_odds_x10000,
-           away_odds_x10000, status, betting_closes_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 'BETTING', NOW() + ($11 * INTERVAL '1 millisecond'))
-         RETURNING round_id`,
-        [
-          leagueCode,
-          pair.home_id,
-          pair.away_id,
-          pair.home_team,
-          pair.away_team,
-          pair.home_rating,
-          pair.away_rating,
-          odds.home.toString(),
-          odds.draw.toString(),
-          odds.away.toString(),
-          VFS_BETTING_WINDOW_MS
-        ]
+      const teams = teamsResult.rows;
+      if (!teams.length) throw new Error(`No virtual football teams are available for ${leagueCode}.`);
+      const playedResult = await client.query<PlayedPairRow>(
+        `SELECT home_team_id, away_team_id
+         FROM vfs_rounds
+         WHERE league_code = $1`,
+        [leagueCode]
       );
-      const roundId = newRound.rows[0]?.round_id;
-      if (!roundId) throw new Error('The virtual football round was not created.');
-      for (const quote of generateVirtualFootballMarkets(pair.home_rating, pair.away_rating)) {
-        await client.query(
-          `INSERT INTO vfs_markets
-            (round_id, market_key, selection_key, line_x10000, team_key, odds_x10000)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
+      const uniquePlayedPairs = new Set(playedResult.rows.map(({ home_team_id, away_team_id }) =>
+        pairKey(home_team_id, away_team_id)
+      ));
+      const possiblePairs = teams.length * (teams.length - 1) / 2;
+      const previousSeasonPairs = uniquePlayedPairs.size === possiblePairs
+        ? []
+        : playedResult.rows;
+      const fixtures = generateVirtualFootballFixtureSlate(teams, previousSeasonPairs, random);
+      const matchdayId = randomUUID();
+      const leagueOffset = virtualFootballLeagues.indexOf(leagueCode);
+      const scheduledStart = new Date(
+        Date.now() + VFS_BETTING_WINDOW_MS + leagueOffset * 60_000
+      );
+
+      for (const { home, away } of fixtures) {
+        const odds = calculateVirtualFootballOdds(home.sim_rating, away.sim_rating);
+        const newRound = await client.query<{ round_id: string }>(
+          `INSERT INTO vfs_rounds
+            (matchday_id, league_code, home_team_id, away_team_id, home_team, away_team,
+             home_rating, away_rating, home_odds_x10000, draw_odds_x10000,
+             away_odds_x10000, status, betting_closes_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'BETTING', $12)
+           RETURNING round_id`,
           [
-            roundId,
-            quote.marketKey,
-            quote.selectionKey,
-            quote.lineX10000,
-            quote.teamKey,
-            quote.oddsX10000.toString()
+            matchdayId,
+            leagueCode,
+            home.id,
+            away.id,
+            home.team_name,
+            away.team_name,
+            home.sim_rating,
+            away.sim_rating,
+            odds.home.toString(),
+            odds.draw.toString(),
+            odds.away.toString(),
+            scheduledStart
           ]
         );
+        const roundId = newRound.rows[0]?.round_id;
+        if (!roundId) throw new Error('A virtual football matchday fixture was not created.');
+        for (const quote of generateVirtualFootballMarkets(home.sim_rating, away.sim_rating)) {
+          await client.query(
+            `INSERT INTO vfs_markets
+              (round_id, market_key, selection_key, line_x10000, team_key, odds_x10000)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+              roundId,
+              quote.marketKey,
+              quote.selectionKey,
+              quote.lineX10000,
+              quote.teamKey,
+              quote.oddsX10000.toString()
+            ]
+          );
+        }
       }
       await client.query('COMMIT');
       return;
     }
 
-    if (activeRound.status === 'BETTING' && activeRound.betting_closed) {
-      await client.query(
-        `UPDATE vfs_rounds
-         SET status = 'RUNNING', started_at = NOW(),
-             settles_at = NOW() + ($2 * INTERVAL '1 millisecond')
-         WHERE round_id = $1`,
-        [activeRound.round_id, VFS_MATCH_DURATION_MS]
-      );
-      await client.query('COMMIT');
-      return;
-    }
+    for (const activeRound of activeRounds) {
+      if (activeRound.status === 'BETTING' && activeRound.betting_closed) {
+        await client.query(
+          `UPDATE vfs_rounds
+           SET status = 'RUNNING', started_at = betting_closes_at,
+               settles_at = betting_closes_at + ($2 * INTERVAL '1 millisecond')
+           WHERE round_id = $1`,
+          [activeRound.round_id, VFS_MATCH_DURATION_MS]
+        );
+        continue;
+      }
 
-    if (activeRound.status === 'RUNNING' && activeRound.match_complete) {
-      const score = simulateScore(activeRound.home_rating, activeRound.away_rating, random);
-      const result = score.homeGoals > score.awayGoals
-        ? 'HOME'
-        : score.homeGoals < score.awayGoals ? 'AWAY' : 'DRAW';
-      await client.query(
-        `UPDATE vfs_rounds
-         SET status = 'SETTLED', home_goals = $2, away_goals = $3,
-             result_selection = $4, settled_at = NOW()
-         WHERE round_id = $1`,
-        [activeRound.round_id, score.homeGoals, score.awayGoals, result]
-      );
-      await updateLeagueTable(
-        client,
-        { homeId: activeRound.home_team_id, awayId: activeRound.away_team_id },
-        score.homeGoals,
-        score.awayGoals
-      );
-      await client.query(
-        `UPDATE vfs_markets SET status = 'SETTLED', updated_at = NOW()
-         WHERE round_id = $1 AND status <> 'SETTLED'`,
-        [activeRound.round_id]
-      );
-      await settleVirtualFootballWagers(
-        client,
-        activeRound.round_id,
-        score.homeGoals,
-        score.awayGoals
-      );
+      if (activeRound.status === 'RUNNING' && activeRound.match_complete) {
+        const score = simulateScore(activeRound.home_rating, activeRound.away_rating, random);
+        const result = score.homeGoals > score.awayGoals
+          ? 'HOME'
+          : score.homeGoals < score.awayGoals ? 'AWAY' : 'DRAW';
+        await client.query(
+          `UPDATE vfs_rounds
+           SET status = 'SETTLED', home_goals = $2, away_goals = $3,
+               result_selection = $4, settled_at = NOW()
+           WHERE round_id = $1`,
+          [activeRound.round_id, score.homeGoals, score.awayGoals, result]
+        );
+        await updateLeagueTable(
+          client,
+          { homeId: activeRound.home_team_id, awayId: activeRound.away_team_id },
+          score.homeGoals,
+          score.awayGoals
+        );
+        await client.query(
+          `UPDATE vfs_markets SET status = 'SETTLED', updated_at = NOW()
+           WHERE round_id = $1 AND status <> 'SETTLED'`,
+          [activeRound.round_id]
+        );
+        await settleVirtualFootballWagers(
+          client,
+          activeRound.round_id,
+          score.homeGoals,
+          score.awayGoals
+        );
+      }
     }
 
     await client.query('COMMIT');
