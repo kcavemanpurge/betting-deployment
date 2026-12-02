@@ -1,6 +1,6 @@
 # Sovereign Bet (standalone scaffold)
 
-This directory is independent of any previous project tree. It contains a static Firebase Hosting client and an Express/PostgreSQL API, including a server-side European football odds ingester and a withdrawal review queue.
+This directory is independent of any previous project tree. It contains a static Firebase Hosting client and an Express/PostgreSQL API, including a server-side multisport odds ingester, scheduled Virtual Football rounds, and a withdrawal review queue.
 
 ## Money and trust boundaries
 
@@ -8,8 +8,8 @@ This directory is independent of any previous project tree. It contains a static
 - The first verified Google/Firebase identity receives one $1,000.0000 promo grant. Promo principal and withdrawable winnings are separate buckets.
 - All wager debits and settlements lock rows and commit with ledger entries in one SQL transaction. Idempotency keys are mandatory for write endpoints.
 - Aviator round state, multiplier, crash point, and wager settlement are server-owned. A round seed commitment is public before betting and the seed is revealed only after the round crashes.
-- The browser never creates balances, odds, fixtures, round outcomes, or settlement results. The database starts without live fixtures or markets; the server ingests upcoming and live fixtures plus complete 1X2 odds from The Odds API when `ODDS_API_KEY` is configured.
-- The frontend's local Aviator curve is preview-only. Virtual Football (VFS) uses the seeded `football_leagues_2627` and `football_teams_2627` tables; server-generated results are transactionally recorded in `football_sim_matches_2627` with standings updates. Its pitch animation is visual, and VFS practice matches have no odds or wagering.
+- The browser never creates balances, odds, fixtures, round outcomes, or settlement results. The server ingests supported upcoming and live fixtures plus complete result markets from The Odds API when `ODDS_API_KEY` is configured; sports availability depends on the provider subscription.
+- Virtual Football (VFS) uses the seeded `football_leagues_2627` and `football_teams_2627` tables. Each league runs an automatic 30-second betting window followed by a 12-second server simulation; score, standings, wager payout, and ledger updates commit transactionally. Verified Google sign-in is required to wager. Match and score-only views are presentational, and Fast View never changes server timing.
 - The VFS roster is the user-provided 2026/2027 dataset. It is simulation data, not a claim that those teams are verified real-world season participants. `football_teams` and `football_team_season_stats` remain separate optional real-world directory tables.
 - Football settlement is restricted to Firebase custom-claim admins (`admin: true`).
 - Withdrawal requests are limited to withdrawable funds, enforce a $100.0000 minimum, and enter `PENDING_ADMIN_REVIEW`. Funds are reserved in a serializable PostgreSQL transaction with an idempotent ledger entry. This endpoint queues requests only; it does not broadcast a Solana transaction or make a pending request withdrawable again automatically.
@@ -21,24 +21,24 @@ This directory is independent of any previous project tree. It contains a static
 2. Copy `.env.example` to `.env`; set `DATABASE_URL`, `FIREBASE_PROJECT_ID`, and `ODDS_API_KEY`. The Firebase Web SDK values can be retrieved from the selected Firebase Web App and stored in `.env`; they are client configuration, not service credentials.
 3. Run `npm run migrate` on both fresh and existing installations. It bootstraps `server/db.sql` and applies the versioned feed, league-directory, VFS, and event-history migrations/seeds transactionally.
 4. Run `npm install`, `npm run check`, then `npm run dev`.
-5. Open `http://localhost:3000`. Configure Firebase Web values in `.env` for Google sign-in; the server must independently verify ID tokens. The feed worker polls the Premier League, La Liga, Serie A, Bundesliga, and Ligue 1 for live/upcoming odds using `ODDS_QUEUE_POLL_INTERVAL_MS` (60 seconds in `.env.example`) and syncs recent score/results hourly by default. Set `ODDS_RESULTS_SYNC_INTERVAL_MS` between 60000 and 86400000 to change the results interval. If `ODDS_API_KEY` is absent, ingestion logs that it is disabled and the board remains empty.
+5. Open `http://localhost:3000`. Configure Firebase Web values in `.env` for Google sign-in; the server must independently verify ID tokens. The feed worker polls configured soccer, basketball, American football, baseball, and ice hockey leagues for live/upcoming odds using `ODDS_QUEUE_POLL_INTERVAL_MS` (60 seconds in `.env.example`) and syncs recent score/results hourly by default. Set `ODDS_RESULTS_SYNC_INTERVAL_MS` between 60000 and 86400000 to change the results interval. If `ODDS_API_KEY` is absent, ingestion logs that it is disabled and the board remains empty.
 
 ### Google sign-in
 
 The browser configuration is generated from `FIREBASE_WEB_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. In the selected Console project, Google sign-in is enabled. Add any custom site host (and `localhost` for local work) under **Authentication → Settings → Authorized domains**. The API accepts only verified Google identities; its first account initialization grants the one-time promo in PostgreSQL. The current server only verifies ID tokens using Google's public signing keys and the configured project ID; it does not need a Firebase service-account private key.
 
-### Virtual Football and practice visuals
+### Virtual Football
 
-The VFS migration seeds all five provided leagues and 96 teams. Match generation is a verified-account action; scores, recent match history, goal difference, and standings come from PostgreSQL. The SVG pitch animation is local decoration only, and the VFS results have no odds or balance integration. The Aviator curve can still show a local preview when the API is offline.
+The VFS migrations seed all five provided leagues and 96 teams. The API worker continuously opens a round per league, closes betting at the database deadline, simulates the match on the server, and settles wagers against odds snapshotted at round creation. The SVG pitch animation visualizes the active server round; Scores Only hides the pitch, and Fast View accelerates only the presentation. The Aviator curve can still show a local preview when the API is offline.
 
 The server serves `public/` during local development and exposes `/api/health`. `GET /api/state` and `GET /api/vfs/state` are public; account fields are included only for a valid bearer token. Write operations require a verified Google identity.
 
 ## API
 
 - `GET /api/state` returns current unexpired football fixtures/markets, the current Aviator round, server time, and (when authenticated) the user's balances. Upcoming and in-play events come from The Odds API; in-play feed data older than 15 minutes is hidden. Market odds older than 15 minutes are hidden and cannot be wagered. The Sport Events view filters to upcoming fixtures; Live Events filters to in-play fixtures.
-- `GET /api/vfs/state` returns the seeded VFS leagues, SQL-calculated standings, and up to 50 most recent persisted results per league. VFS does not call an external sports or odds provider.
-- `POST /api/vfs/simulate` body: `{ "leagueCode": "EPL" | "LALIGA" | "SERIEA" | "BUNDESLIGA" | "LIGUE1" }`; requires a verified Google identity and `Idempotency-Key`. Server-generated practice scores, match history, team ratings, and standings commit atomically. This practice endpoint does not place wagers or mutate balances.
-- `GET /api/wagers/me` returns the authenticated user's 50 most recent football and Aviator wagers, including status, stake, payout, and settlement details.
+- `GET /api/vfs/state` returns the seeded VFS leagues, SQL-calculated standings, active rounds, and recent settled rounds. VFS does not call an external sports or odds provider.
+- `POST /api/wager/vfs` body: `{ "roundId": "<uuid>", "selection": "HOME" | "DRAW" | "AWAY", "stake": "10.0000" }`; requires a verified Google identity and `Idempotency-Key`. Betting closes according to the database round deadline; client-side timing cannot reopen a round.
+- `GET /api/wagers/me` returns the authenticated user's 50 most recent football, Aviator, and VFS wagers, including status, stake, payout, and settlement details.
 - `GET /api/wallet/ledger/me` returns the authenticated user's 50 most recent persisted ledger entries, including promo/withdrawable deltas and linked wager or withdrawal status.
 - `POST /api/wallet/withdraw` body: `{ "amount": "100.0000", "destinationAddress": "<Solana public key>" }`; requires `Idempotency-Key` and a verified Google identity. A successful response means queued for admin review, not paid. There is no guaranteed review or network-settlement ETA.
 - `POST /api/wager/football` body: `{ "marketId": "<uuid>", "stake": "10.0000" }`; requires `Idempotency-Key`.
@@ -49,7 +49,7 @@ The server serves `public/` during local development and exposes `/api/health`. 
 
 ## Sports data providers
 
-- Real-world sports fixtures, in-play event status, and odds use The Odds API through the server-only `ODDS_API_KEY`. `/odds` powers the upcoming/live markets; `/scores` is polled hourly for available recent scores. Each odds/result observation is appended to PostgreSQL `football_event_snapshots`, including provider event ID, UTC event day, capture time, status, odds or score, and derived result. This retains history beyond the provider's short results lookback; it does not settle wagers. VFS remains sourced only from its SQL simulation tables. Flashscore is not integrated: this repository has no authorized Flashscore API/database endpoint or credentials, and does not scrape its website.
+- Real-world soccer and configured basketball, American football, baseball, and ice hockey fixtures, in-play event status, and odds use The Odds API through the server-only `ODDS_API_KEY`. `/odds` powers upcoming/live markets; `/scores` is polled hourly for available recent scores. Two-way moneyline markets are accepted for non-soccer sports; soccer match-result markets require HOME/DRAW/AWAY. Each odds/result observation is appended to PostgreSQL `football_event_snapshots`, including provider event ID, UTC event day, capture time, status, odds or score, and derived result. This retains history beyond the provider's short results lookback; it does not settle wagers. VFS remains sourced only from its SQL simulation tables.
 
 ## Firebase Hosting
 
