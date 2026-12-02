@@ -10,15 +10,13 @@ import {
   parseUnits,
   placeAviatorWager,
   placeFootballWager,
+  placeVirtualFootballWager,
   settleFootballFixture,
   validateIdempotencyKey
 } from './settlement.js';
 import { requestWithdrawal } from './withdrawals.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
-import {
-  simulateVirtualFootballMatch,
-  virtualFootballLeagues
-} from './virtualFootball.js';
+import { supportedLeagues } from './footballFeedWorker.js';
 
 declare global {
   namespace Express {
@@ -58,8 +56,10 @@ const footballSettlementSchema = z.object({
   result: z.enum(['HOME', 'DRAW', 'AWAY'])
 }).strict();
 
-const virtualFootballSimulationSchema = z.object({
-  leagueCode: z.enum(virtualFootballLeagues)
+const virtualFootballWagerSchema = z.object({
+  roundId: z.string().uuid(),
+  selection: z.enum(['HOME', 'DRAW', 'AWAY']),
+  stake: z.string().max(32)
 }).strict();
 
 const bearerValue = (req: Request): string | null => {
@@ -171,6 +171,7 @@ export function createApiRouter(
       const fixtureResult = await pool.query<{
         fixture_id: string;
         league: string;
+        sport: string;
         home_team: string;
         away_team: string;
         status: string;
@@ -186,7 +187,7 @@ export function createApiRouter(
           status: string;
         }>;
       }>(
-        `SELECT f.fixture_id, f.league, f.home_team, f.away_team, f.status,
+        `SELECT f.fixture_id, f.league, f.sport, f.home_team, f.away_team, f.status,
                 f.starts_at, f.match_clock, f.home_score, f.away_score,
                 COALESCE(
                   json_agg(json_build_object(
@@ -203,8 +204,15 @@ export function createApiRouter(
            ON m.fixture_id = f.fixture_id AND m.status = 'OPEN'
               AND m.updated_at >= NOW() - INTERVAL '15 minutes'
          WHERE f.status IN ('SCHEDULED', 'LIVE')
+           AND NOT EXISTS (
+             SELECT 1 FROM football_event_snapshots completed
+             WHERE completed.provider_event_id = f.provider_event_id
+               AND completed.snapshot_source = 'SCORES'
+               AND completed.status = 'COMPLETED'
+           )
            AND (
-             (f.status = 'LIVE' AND f.updated_at >= NOW() - INTERVAL '15 minutes')
+             (f.status = 'LIVE' AND f.starts_at >= NOW() - INTERVAL '6 hours'
+               AND f.updated_at >= NOW() - INTERVAL '15 minutes')
              OR (f.status = 'SCHEDULED' AND (f.starts_at IS NULL OR f.starts_at >= NOW()))
            )
          GROUP BY f.fixture_id
@@ -222,6 +230,7 @@ export function createApiRouter(
           event_id: fixture.fixture_id,
           fixture_id: fixture.fixture_id,
           league: fixture.league,
+          sport: fixture.sport,
           home_team: fixture.home_team,
           away_team: fixture.away_team,
           status: fixture.status,
@@ -238,6 +247,11 @@ export function createApiRouter(
         server_epoch_ms: Date.now(),
         feed_status: events.length ? 'LIVE' : 'EMPTY',
         sql_synced: true,
+        sport_catalog: supportedLeagues.map(({ key, name, sport }) => ({
+          league_key: key,
+          league: name,
+          sport
+        })),
         events,
         aviator_round: await currentPublicRound(pool)
       };
@@ -321,53 +335,58 @@ export function createApiRouter(
          GROUP BY l.league_code
          ORDER BY l.league_name`
       );
-      const matchResult = await pool.query<{
-        id: string;
+      const roundsResult = await pool.query<{
+        round_id: string;
         league_code: string;
         league_name: string;
         home_team: string;
         away_team: string;
-        home_goals: number;
-        away_goals: number;
-        simulated_at: Date;
+        status: 'BETTING' | 'RUNNING' | 'SETTLED';
+        home_odds_x10000: string;
+        draw_odds_x10000: string;
+        away_odds_x10000: string;
+        betting_closes_at: Date;
+        started_at: Date | null;
+        settles_at: Date | null;
+        settled_at: Date | null;
+        home_goals: number | null;
+        away_goals: number | null;
+        result_selection: 'HOME' | 'DRAW' | 'AWAY' | null;
       }>(
-        `WITH ranked_matches AS (
-           SELECT m.id, m.league_code, l.league_name, m.home_team, m.away_team,
-                  m.home_goals, m.away_goals, m.simulated_at,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY m.league_code
-                    ORDER BY m.simulated_at DESC, m.id DESC
-                  ) AS recent_rank
-           FROM football_sim_matches_2627 m
-           JOIN football_leagues_2627 l ON l.league_code = m.league_code
-         )
-         SELECT id, league_code, league_name, home_team, away_team,
-                home_goals, away_goals, simulated_at
-         FROM ranked_matches
-         WHERE recent_rank <= 50
-         ORDER BY simulated_at DESC, id DESC`
+        `SELECT r.round_id, r.league_code, l.league_name, r.home_team, r.away_team,
+                r.status, r.home_odds_x10000, r.draw_odds_x10000, r.away_odds_x10000,
+                r.betting_closes_at, r.started_at, r.settles_at, r.settled_at,
+                r.home_goals, r.away_goals, r.result_selection
+         FROM vfs_rounds r
+         JOIN football_leagues_2627 l ON l.league_code = r.league_code
+         WHERE r.status IN ('BETTING', 'RUNNING')
+            OR (r.status = 'SETTLED' AND r.settled_at >= NOW() - INTERVAL '24 hours')
+         ORDER BY CASE WHEN r.status IN ('BETTING', 'RUNNING') THEN 0 ELSE 1 END,
+                  r.created_at DESC
+         LIMIT 100`
       );
       res.json({
+        server_epoch_ms: Date.now(),
         leagues: leagueResult.rows,
-        matches: matchResult.rows.map((match) => ({
-          ...match,
-          simulated_at: match.simulated_at.toISOString()
+        rounds: roundsResult.rows.map((round) => ({
+          round_id: round.round_id,
+          league_code: round.league_code,
+          league_name: round.league_name,
+          home_team: round.home_team,
+          away_team: round.away_team,
+          status: round.status,
+          home_odds: formatUnits(round.home_odds_x10000),
+          draw_odds: formatUnits(round.draw_odds_x10000),
+          away_odds: formatUnits(round.away_odds_x10000),
+          betting_closes_at: round.betting_closes_at.toISOString(),
+          started_at: round.started_at?.toISOString() ?? null,
+          settles_at: round.settles_at?.toISOString() ?? null,
+          settled_at: round.settled_at?.toISOString() ?? null,
+          home_goals: round.home_goals,
+          away_goals: round.away_goals,
+          result_selection: round.result_selection
         }))
       });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post('/vfs/simulate', authenticate(verifyToken), async (req, res, next) => {
-    try {
-      identityFrom(req);
-      const input = parseBody(virtualFootballSimulationSchema, req.body);
-      const match = await simulateVirtualFootballMatch(pool, {
-        leagueCode: input.leagueCode,
-        idempotencyKey: req.get('Idempotency-Key') ?? ''
-      });
-      res.status(201).json({ match, wagerable: false });
     } catch (error) {
       next(error);
     }
@@ -393,7 +412,7 @@ export function createApiRouter(
       const identity = identityFrom(req);
       const result = await pool.query<{
         wager_id: string;
-        wager_type: 'FOOTBALL' | 'AVIATOR';
+        wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS';
         status: string;
         selection_key: string | null;
         stake_units: string;
@@ -410,9 +429,14 @@ export function createApiRouter(
         `SELECT w.wager_id, w.wager_type, w.status, w.selection_key,
                 w.stake_units, w.payout_units, w.odds_x10000,
                 w.auto_cashout_x10000, w.settled_multiplier_x10000,
-                w.placed_at, w.settled_at, f.league, f.home_team, f.away_team
+                w.placed_at, w.settled_at,
+                COALESCE(f.league, l.league_name) AS league,
+                COALESCE(f.home_team, vr.home_team) AS home_team,
+                COALESCE(f.away_team, vr.away_team) AS away_team
          FROM wagers w
          LEFT JOIN visual_football_fixtures f ON f.fixture_id = w.fixture_id
+         LEFT JOIN vfs_rounds vr ON vr.round_id = w.vfs_round_id
+         LEFT JOIN football_leagues_2627 l ON l.league_code = vr.league_code
          WHERE w.user_id = $1
          ORDER BY w.placed_at DESC
          LIMIT 50`,
@@ -542,6 +566,24 @@ export function createApiRouter(
         userId: identity.uid,
         stake: body.stake,
         autoCashout: body.autoCashout,
+        idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+      });
+      res.status(201).json({ wager });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/wager/vfs', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const body = parseBody(virtualFootballWagerSchema, req.body);
+      parseUnits(body.stake);
+      const wager = await placeVirtualFootballWager(pool, {
+        userId: identity.uid,
+        roundId: body.roundId,
+        selection: body.selection,
+        stake: body.stake,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
       });
       res.status(201).json({ wager });

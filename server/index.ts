@@ -13,6 +13,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { runAviatorLoop } from './aviatorWorker.js';
 import { runFootballFeedLoop } from './footballFeedWorker.js';
 import { createApiRouter } from './router.js';
+import { runVirtualFootballLoop } from './vfsRounds.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 
 async function main(): Promise<void> {
@@ -69,7 +70,7 @@ async function main(): Promise<void> {
     standardHeaders: 'draft-7',
     legacyHeaders: false
   }));
-  app.use('/api/vfs/simulate', rateLimit({
+  app.use('/api/wager/vfs', rateLimit({
     windowMs: 60_000,
     limit: 5,
     standardHeaders: 'draft-7',
@@ -128,6 +129,7 @@ async function main(): Promise<void> {
   const workerShutdown = new AbortController();
   const worker = runAviatorLoop(pool, publish, workerShutdown.signal);
   const footballFeedWorker = runFootballFeedLoop(pool, workerShutdown.signal);
+  const virtualFootballWorker = runVirtualFootballLoop(pool, workerShutdown.signal);
   void worker.catch((error: unknown) => {
     console.error('[AVIATOR] Worker stopped unexpectedly.', error);
     process.exitCode = 1;
@@ -138,13 +140,18 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     server.close();
   });
+  void virtualFootballWorker.catch((error: unknown) => {
+    console.error('[VFS] Worker stopped unexpectedly.', error);
+    process.exitCode = 1;
+    server.close();
+  });
 
   const close = (): void => {
     workerShutdown.abort();
     for (const client of clients) client.close(1001, 'Server shutting down.');
     webSocketServer.close();
     server.close(() => {
-      void Promise.allSettled([worker, footballFeedWorker]).then(() => pool.end());
+      void Promise.allSettled([worker, footballFeedWorker, virtualFootballWorker]).then(() => pool.end());
     });
   };
   process.once('SIGINT', close);
