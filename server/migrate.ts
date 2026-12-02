@@ -13,7 +13,11 @@ async function main(): Promise<void> {
   try {
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('sovereign-bet-migrations'))");
-    const schemaPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'db.sql');
+    const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
+    const serverDirectory = path.basename(moduleDirectory) === 'dist'
+      ? path.resolve(moduleDirectory, '../server')
+      : moduleDirectory;
+    const schemaPath = path.join(serverDirectory, 'db.sql');
     await client.query(await readFile(schemaPath, 'utf8'));
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -37,8 +41,8 @@ async function main(): Promise<void> {
         continue;
       }
 
-      const migrationPath = path.join(
-        path.dirname(fileURLToPath(import.meta.url)),
+      const migrationPath = path.join
+        serverDirectory,
         'migrations',
         `${version}.sql`
       );
