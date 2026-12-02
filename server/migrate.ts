@@ -41,7 +41,7 @@ async function main(): Promise<void> {
         continue;
       }
 
-      const migrationPath = path.join
+      const migrationPath = path.join(
         serverDirectory,
         'migrations',
         `${version}.sql`
