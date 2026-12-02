@@ -1,6 +1,6 @@
 window.SOVEREIGN_CONFIG = {
-  apiBaseUrl: "",
-  wsUrl: "",
+  apiBaseUrl: "https://betting-deployment-5b92.onrender.com",
+  wsUrl: "wss://betting-deployment-5b92.onrender.com/ws/aviator",
   firebase: {
     apiKey: "AIzaSyBhvEmmgU8V3uzc1mb16LQKlPKLRXcL6VE",
     authDomain: "gen-lang-client-0423539302.firebaseapp.com",
