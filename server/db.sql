@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS visual_football_fixtures (
     fixture_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     provider_event_id TEXT,
     league TEXT NOT NULL,
+    sport TEXT NOT NULL DEFAULT 'Soccer',
     home_team TEXT NOT NULL,
     away_team TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'SCHEDULED'
@@ -141,7 +142,7 @@ CREATE INDEX IF NOT EXISTS football_markets_fixture ON football_markets (fixture
 CREATE TABLE IF NOT EXISTS wagers (
     wager_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id TEXT NOT NULL REFERENCES users (firebase_uid),
-    wager_type TEXT NOT NULL CHECK (wager_type IN ('FOOTBALL', 'AVIATOR')),
+    wager_type TEXT NOT NULL CHECK (wager_type IN ('FOOTBALL', 'AVIATOR', 'VFS')),
     fixture_id UUID REFERENCES visual_football_fixtures (fixture_id),
     market_id UUID REFERENCES football_markets (market_id),
     round_id UUID REFERENCES aviator_rounds (round_id),
@@ -191,6 +192,9 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
         'AVIATOR_STAKE',
         'AVIATOR_CASHOUT',
         'AVIATOR_LOSS',
+        'VFS_STAKE',
+        'VFS_WIN',
+        'VFS_LOSS',
         'WITHDRAWAL_REQUEST',
         'WITHDRAWAL_REFUND'
     )),
@@ -199,7 +203,8 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
     idempotency_key TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, idempotency_key),
-    CHECK (promo_delta <> 0 OR withdrawable_delta <> 0 OR entry_type IN ('FOOTBALL_LOSS', 'AVIATOR_LOSS'))
+    CHECK (promo_delta <> 0 OR withdrawable_delta <> 0
+        OR entry_type IN ('FOOTBALL_LOSS', 'AVIATOR_LOSS', 'VFS_LOSS'))
 );
 CREATE INDEX IF NOT EXISTS ledger_entries_user_recent
     ON ledger_entries (user_id, created_at DESC);

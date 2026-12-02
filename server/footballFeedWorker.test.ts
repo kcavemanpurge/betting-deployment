@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Pool } from 'pg';
 import {
+  normalizeFootballEvent,
   normalizeFootballScore,
   supportedLeagues,
   syncFootballScores
@@ -53,6 +54,28 @@ test('score snapshots normalize completed results without using VFS data', () =>
   }, 'Premier League')?.homeScore, null);
 });
 
+test('sports feed normalization accepts two-way non-soccer markets', () => {
+  const event = normalizeFootballEvent({
+    id: 'nba-event-123',
+    home_team: 'Home Team',
+    away_team: 'Away Team',
+    commence_time: '2026-12-01T10:00:00Z',
+    bookmakers: [{
+      markets: [{
+        key: 'h2h',
+        outcomes: [
+          { name: 'Home Team', price: 1.8 },
+          { name: 'Away Team', price: 2.1 }
+        ]
+      }]
+    }]
+  }, 'NBA', 'Basketball');
+
+  assert.ok(event);
+  assert.equal(event.sport, 'Basketball');
+  assert.deepEqual(event.odds, { HOME: '1.8000', AWAY: '2.1000' });
+});
+
 test('score sync requests the recent results window and persists them atomically', async () => {
   const { pool, statements } = fakePool();
   const event = {
@@ -88,8 +111,8 @@ test('score sync requests the recent results window and persists them atomically
   assert.ok(statements.some(({ sql }) => sql.includes('INSERT INTO football_event_snapshots')));
   assert.ok(statements.some(({ sql }) => sql === 'COMMIT'));
   const insert = statements.find(({ sql }) => sql.includes('INSERT INTO football_event_snapshots'));
-  assert.equal(insert?.values?.[3], 'COMPLETED');
-  assert.equal(insert?.values?.[7], 0);
+  assert.equal(insert?.values?.[4], 'COMPLETED');
   assert.equal(insert?.values?.[8], 0);
-  assert.equal(insert?.values?.[9], 'DRAW');
+  assert.equal(insert?.values?.[9], 0);
+  assert.equal(insert?.values?.[10], 'DRAW');
 });

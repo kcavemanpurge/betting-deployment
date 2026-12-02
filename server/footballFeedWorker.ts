@@ -33,15 +33,20 @@ const scoreEventSchema = z.object({
 const scoreEventListSchema = z.array(scoreEventSchema);
 const defaultApiBaseUrl = 'https://api.the-odds-api.com/v4';
 export const supportedLeagues = [
-  { key: 'soccer_epl', name: 'Premier League' },
-  { key: 'soccer_spain_la_liga', name: 'La Liga' },
-  { key: 'soccer_italy_serie_a', name: 'Serie A' },
-  { key: 'soccer_germany_bundesliga', name: 'Bundesliga' },
-  { key: 'soccer_france_ligue_one', name: 'Ligue 1' }
+  { key: 'soccer_epl', name: 'Premier League', sport: 'Soccer', regions: 'eu,uk' },
+  { key: 'soccer_spain_la_liga', name: 'La Liga', sport: 'Soccer', regions: 'eu,uk' },
+  { key: 'soccer_italy_serie_a', name: 'Serie A', sport: 'Soccer', regions: 'eu,uk' },
+  { key: 'soccer_germany_bundesliga', name: 'Bundesliga', sport: 'Soccer', regions: 'eu,uk' },
+  { key: 'soccer_france_ligue_one', name: 'Ligue 1', sport: 'Soccer', regions: 'eu,uk' },
+  { key: 'basketball_nba', name: 'NBA', sport: 'Basketball', regions: 'us' },
+  { key: 'americanfootball_nfl', name: 'NFL', sport: 'American Football', regions: 'us' },
+  { key: 'baseball_mlb', name: 'MLB', sport: 'Baseball', regions: 'us' },
+  { key: 'icehockey_nhl', name: 'NHL', sport: 'Ice Hockey', regions: 'us' }
 ] as const;
 
 export interface NormalizedFootballEvent {
   providerEventId: string;
+  sport: string;
   league: string;
   homeTeam: string;
   awayTeam: string;
@@ -52,6 +57,7 @@ export interface NormalizedFootballEvent {
 
 export interface NormalizedFootballScore {
   providerEventId: string;
+  sport: string;
   league: string;
   homeTeam: string;
   awayTeam: string;
@@ -85,7 +91,11 @@ function selectionForOutcome(
   return null;
 }
 
-export function normalizeFootballEvent(raw: unknown, league: string): NormalizedFootballEvent | null {
+export function normalizeFootballEvent(
+  raw: unknown,
+  league: string,
+  sport = 'Soccer'
+): NormalizedFootballEvent | null {
   const parsed = eventSchema.safeParse(raw);
   if (!parsed.success) return null;
   const event = parsed.data;
@@ -115,7 +125,10 @@ export function normalizeFootballEvent(raw: unknown, league: string): Normalized
 
   const odds: NormalizedFootballEvent['odds'] = {};
   const selections = ['HOME', 'DRAW', 'AWAY'] as const;
-  if (selections.every((selection) => bestOdds[selection] !== undefined)) {
+  const hasCompleteMarket = bestOdds.HOME !== undefined &&
+    bestOdds.AWAY !== undefined &&
+    (sport !== 'Soccer' || bestOdds.DRAW !== undefined);
+  if (hasCompleteMarket) {
     for (const selection of selections) {
       const units = bestOdds[selection];
       if (units !== undefined) odds[selection] = (Number(units) / 10_000).toFixed(4);
@@ -124,6 +137,7 @@ export function normalizeFootballEvent(raw: unknown, league: string): Normalized
 
   return {
     providerEventId: event.id,
+    sport,
     league,
     homeTeam: event.home_team.trim(),
     awayTeam: event.away_team.trim(),
@@ -139,7 +153,11 @@ function scoreValue(value: string | undefined): number | null {
   return Number.isSafeInteger(score) ? score : null;
 }
 
-export function normalizeFootballScore(raw: unknown, league: string): NormalizedFootballScore | null {
+export function normalizeFootballScore(
+  raw: unknown,
+  league: string,
+  sport = 'Soccer'
+): NormalizedFootballScore | null {
   const parsed = scoreEventSchema.safeParse(raw);
   if (!parsed.success) return null;
   const event = parsed.data;
@@ -160,6 +178,7 @@ export function normalizeFootballScore(raw: unknown, league: string): Normalized
 
   return {
     providerEventId: event.id,
+    sport,
     league,
     homeTeam: event.home_team.trim(),
     awayTeam: event.away_team.trim(),
@@ -181,12 +200,13 @@ async function saveOddsSnapshots(
 ): Promise<void> {
   await client.query(
     `INSERT INTO football_event_snapshots
-      (provider_event_id, league, event_day_utc, snapshot_source, status, starts_at,
+      (provider_event_id, league, sport, event_day_utc, snapshot_source, status, starts_at,
        home_team, away_team, odds)
-     VALUES ($1, $2, $3, 'ODDS', $4, $5, $6, $7, $8::jsonb)`,
+     VALUES ($1, $2, $3, $4, 'ODDS', $5, $6, $7, $8, $9::jsonb)`,
     [
       event.providerEventId,
       event.league,
+      event.sport,
       event.startsAt.toISOString().slice(0, 10),
       event.status,
       event.startsAt,
@@ -205,21 +225,29 @@ async function saveEvents(pool: Pool, events: NormalizedFootballEvent[]): Promis
       await saveOddsSnapshots(client, event);
       const fixtureResult = await client.query<{ fixture_id: string }>(
         `INSERT INTO visual_football_fixtures
-          (provider_event_id, league, home_team, away_team, status, starts_at)
-          VALUES ($1, $2, $3, $4, $5, $6)
+          (provider_event_id, league, sport, home_team, away_team, status, starts_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (provider_event_id) WHERE provider_event_id IS NOT NULL DO UPDATE
-           SET league = EXCLUDED.league, home_team = EXCLUDED.home_team,
+           SET league = EXCLUDED.league, sport = EXCLUDED.sport, home_team = EXCLUDED.home_team,
                away_team = EXCLUDED.away_team, starts_at = EXCLUDED.starts_at,
                 status = EXCLUDED.status,
                updated_at = NOW()
            WHERE visual_football_fixtures.status IN ('SCHEDULED', 'LIVE')
          RETURNING fixture_id`,
-        [event.providerEventId, event.league, event.homeTeam, event.awayTeam, event.status, event.startsAt]
+        [
+          event.providerEventId,
+          event.league,
+          event.sport,
+          event.homeTeam,
+          event.awayTeam,
+          event.status,
+          event.startsAt
+        ]
       );
       const fixtureId = fixtureResult.rows[0]?.fixture_id;
       if (!fixtureId) continue;
       const selections = ['HOME', 'DRAW', 'AWAY'] as const;
-      if (!selections.every((selection) => event.odds[selection] !== undefined)) {
+      if (event.odds.HOME === undefined || event.odds.AWAY === undefined) {
         await client.query(
           `UPDATE football_markets SET status = 'SUSPENDED', updated_at = NOW()
            WHERE fixture_id = $1 AND status = 'OPEN'`,
@@ -227,6 +255,11 @@ async function saveEvents(pool: Pool, events: NormalizedFootballEvent[]): Promis
         );
         continue;
       }
+      await client.query(
+        `UPDATE football_markets SET status = 'SUSPENDED', updated_at = NOW()
+         WHERE fixture_id = $1 AND status = 'OPEN'`,
+        [fixtureId]
+      );
       for (const selection of selections) {
         const odds = event.odds[selection];
         if (odds === undefined) continue;
@@ -260,12 +293,13 @@ async function saveScoreSnapshots(
     for (const event of events) {
       await client.query(
         `INSERT INTO football_event_snapshots
-          (provider_event_id, league, event_day_utc, snapshot_source, status, starts_at,
+          (provider_event_id, league, sport, event_day_utc, snapshot_source, status, starts_at,
            home_team, away_team, home_score, away_score, result_selection)
-         VALUES ($1, $2, $3, 'SCORES', $4, $5, $6, $7, $8, $9, $10)`,
+         VALUES ($1, $2, $3, $4, 'SCORES', $5, $6, $7, $8, $9, $10, $11)`,
         [
           event.providerEventId,
           event.league,
+          event.sport,
           event.startsAt.toISOString().slice(0, 10),
           event.status,
           event.startsAt,
@@ -294,7 +328,7 @@ export async function syncFootballLeague(
 ): Promise<number> {
   const url = new URL(`${oddsApiBaseUrl()}/sports/${league.key}/odds/`);
   url.searchParams.set('apiKey', apiKey);
-  url.searchParams.set('regions', 'eu,uk');
+  url.searchParams.set('regions', league.regions);
   url.searchParams.set('markets', 'h2h');
   url.searchParams.set('oddsFormat', 'decimal');
 
@@ -305,7 +339,7 @@ export async function syncFootballLeague(
   if (!result.success) throw new Error('The Odds API returned an invalid event response.');
 
   const events = result.data
-    .map((event) => normalizeFootballEvent(event, league.name))
+    .map((event) => normalizeFootballEvent(event, league.name, league.sport))
     .filter((event): event is NormalizedFootballEvent => event !== null);
   await saveEvents(pool, events);
   return events.length;
@@ -328,7 +362,7 @@ export async function syncFootballScores(
   if (!result.success) throw new Error('The Odds API returned an invalid scores response.');
 
   const events = result.data
-    .map((event) => normalizeFootballScore(event, league.name))
+    .map((event) => normalizeFootballScore(event, league.name, league.sport))
     .filter((event): event is NormalizedFootballScore => event !== null);
   await saveScoreSnapshots(pool, events);
   return events.length;

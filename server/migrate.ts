@@ -30,7 +30,9 @@ async function main(): Promise<void> {
       '001_feed_and_withdrawals',
       '002_league_directory',
       '003_virtual_football_2627',
-      '004_football_event_history'
+      '004_football_event_history',
+      '005_vfs_rounds',
+      '006_multisport_feed'
     ]) {
       const applied = await client.query(
         'SELECT 1 FROM schema_migrations WHERE version = $1',
