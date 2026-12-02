@@ -409,3 +409,110 @@ body { background: #090c10; }
   .promo-offer { padding: 11px; }
   .promo-tag { padding: 5px; font-size: 6px; }
 }
+
+.home-hub { display: grid; gap: 14px; }
+.hub-hero {
+  min-height: 190px;
+  padding: clamp(18px, 3vw, 30px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  border: 1px solid #29363b;
+  background:
+    radial-gradient(ellipse at 86% 30%, #31d6a018, transparent 38%),
+    linear-gradient(125deg, #121b20, #10151b 65%);
+}
+.hub-hero h1 { max-width: 600px; margin: 0 0 8px; font-size: clamp(28px, 4vw, 43px); }
+.hub-hero .subhead { max-width: 580px; margin-bottom: 12px; line-height: 1.6; }
+.hub-hero .inline-message { font-size: 9px; }
+.hub-grant {
+  min-width: 190px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid #55452d;
+  background: #211b13a8;
+}
+.hub-grant > div { display: grid; gap: 5px; }
+.hub-grant small { color: var(--gold); font: 7px var(--mono); letter-spacing: .08em; }
+.hub-grant strong { color: #ffe0aa; font: 700 17px var(--mono); }
+.hub-grant span:last-child { color: var(--muted); font-size: 8px; }
+.hub-status-row {
+  min-height: 43px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  border: 1px solid var(--line);
+  background: #0c1116;
+  color: var(--muted);
+  font: 8px var(--mono);
+}
+.hub-status-row span { display: inline-flex; align-items: center; gap: 6px; }
+.hub-status-row strong { color: var(--text); font-weight: 500; }
+.hub-status-row i { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan); }
+.hub-destinations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.hub-card {
+  min-height: 154px;
+  padding: 14px;
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: linear-gradient(145deg, #11181e, #0d1217);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 120ms ease, transform 120ms ease, background 120ms ease;
+}
+.hub-card:hover { border-color: var(--cyan); background: #121b20; transform: translateY(-2px); }
+.hub-card-featured { border-color: #3a5b4b; }
+.hub-card-icon { color: var(--cyan); font-size: 18px; }
+.hub-card > small { color: var(--muted); font: 7px var(--mono); letter-spacing: .12em; }
+.hub-card > strong { font-size: 13px; }
+.hub-card > span:not(.hub-card-icon) { min-height: 26px; color: var(--muted); font-size: 9px; line-height: 1.5; }
+.hub-card > b { margin-top: 3px; color: var(--cyan); font: 8px var(--mono); }
+.round-details-note { color: var(--muted); font: 8px var(--mono); }
+.event-filters {
+  margin: 0 0 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.event-filters label { display: grid; gap: 5px; color: var(--muted); font: 8px var(--mono); }
+.event-filters select {
+  min-height: 36px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel-strong);
+  color: var(--text);
+  font: 10px var(--mono);
+}
+.event-filters select:focus, .vfs-controls select:focus { outline: 1px solid var(--cyan); }
+.vfs-display-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.vfs-display-controls .button { min-height: 34px; padding: 0 9px; font-size: 8px; }
+.vfs-panel > .small-note { margin: -5px 0 10px; font-size: 8px; }
+.vfs-round-card .event-topline span:last-child { text-align: right; }
+.vfs-result-line { margin: 10px 0 0; color: var(--cyan); font: 8px var(--mono); }
+.vfs-market-options .market-option { min-height: 38px; }
+
+@media (max-width: 900px) {
+  .hub-destinations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .hub-hero { grid-template-columns: 1fr; }
+  .hub-grant { min-width: 0; }
+  .hub-destinations { grid-template-columns: 1fr 1fr; }
+  .event-filters { grid-template-columns: 1fr; }
+  .vfs-display-controls { width: 100%; }
+  .vfs-display-controls .button { flex: 1 1 auto; }
+}
+@media (max-width: 420px) {
+  .hub-destinations { grid-template-columns: 1fr; }
+  .hub-card { min-height: 135px; }
+  .hub-status-row { gap: 8px 12px; font-size: 7px; }
+  .round-details-note { font-size: 7px; text-align: right; }
+}

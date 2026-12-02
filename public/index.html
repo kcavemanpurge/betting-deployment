@@ -30,9 +30,9 @@
     <aside class="left-nav" aria-label="Main navigation">
       <p class="nav-label">PLAY</p>
       <a class="nav-link active" href="#arena" data-view="arena"><span>◈</span>Game Arena</a>
-      <a class="nav-link" href="#market-board" data-view="markets" data-market-filter="all"><span>▤</span>Market Board</a>
-      <a class="nav-link" href="#all-sports" data-view="markets" data-market-filter="upcoming"><span>◎</span>Sport Events</a>
-      <a class="nav-link" href="#live-events" data-view="markets" data-market-filter="live"><span>◉</span>Live Events</a>
+      <a class="nav-link" href="#market-board" data-view="markets"><span>▤</span>Market Board</a>
+      <a class="nav-link" href="#all-sports" data-view="sports"><span>◎</span>Sport Events</a>
+      <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live Events</a>
       <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFS</small></a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
       <a class="nav-link" href="#profile" data-view="profile"><span>♙</span>User Profile &amp; Bet History</a>
@@ -47,26 +47,53 @@
     </aside>
 
     <main class="main-content" id="arena">
-      <section class="intro" data-view-membership="arena">
-        <div>
-          <p class="eyebrow">SOVEREIGN BETS · GAME ARENA</p>
-          <h1>Make your next move.</h1>
-          <p class="subhead">Live sports markets, high-altitude flight, and virtual football.</p>
+      <section class="home-hub" data-view-membership="arena" aria-labelledby="hub-title">
+        <div class="hub-hero">
+          <div>
+            <p class="eyebrow">SOVEREIGN BETS · GAME ARENA</p>
+            <h1 id="hub-title">One arena. Every way to play.</h1>
+            <p class="subhead">Explore live sports, browse markets, or enter a simulated game. Choose a destination to continue.</p>
+            <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
+          </div>
+          <div class="hub-grant">
+            <span class="promo-icon" aria-hidden="true">✦</span>
+            <div><small>WELCOME PLAY GRANT</small><strong>$1,000.00</strong><span>Credited after verified sign-in</span></div>
+          </div>
         </div>
-        <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
+        <div class="hub-status-row" aria-label="Platform status">
+          <span><i></i><strong id="hub-live-count">0</strong> ACTIVE LIVE EVENTS</span>
+          <span><strong id="hub-market-count">0</strong> MARKETS AVAILABLE</span>
+          <span>VFS <strong id="hub-vfs-status">CONNECTING</strong></span>
+        </div>
+        <div class="hub-destinations">
+          <a class="hub-card hub-card-featured" href="#market-board" data-open-view="markets">
+            <span class="hub-card-icon">▤</span><small>LIVE SERVICE</small><strong>Market Board</strong>
+            <span>View available odds and open markets.</span><b>Explore markets →</b>
+          </a>
+          <a class="hub-card" href="#all-sports" data-open-view="sports">
+            <span class="hub-card-icon">◎</span><small>MANUAL BROWSE</small><strong>Sport Events</strong>
+            <span>Filter upcoming events by sport and league.</span><b>Browse fixtures →</b>
+          </a>
+          <a class="hub-card" href="#live-events" data-open-view="live">
+            <span class="hub-card-icon">◉</span><small>IN-PLAY</small><strong>Live Events</strong>
+            <span>Follow active real-world fixtures only.</span><b>See live events →</b>
+          </a>
+          <a class="hub-card" href="#aviator" data-open-view="aviator">
+            <span class="hub-card-icon">✈</span><small>GAME ARENA</small><strong>Aviator Flight</strong>
+            <span>Join a server-run flight round.</span><b>Enter flight arena →</b>
+          </a>
+          <a class="hub-card" href="#virtual-football" data-open-view="vfs">
+            <span class="hub-card-icon">⚽</span><small>SIMULATED EVENTS</small><strong>Virtual Football</strong>
+            <span>Bet during the countdown, then follow settlement.</span><b>Open VFS matchday →</b>
+          </a>
+          <a class="hub-card" href="#profile" data-open-view="profile">
+            <span class="hub-card-icon">♙</span><small>ACCOUNT</small><strong>Profile &amp; History</strong>
+            <span>Review server-recorded wagers and results.</span><b>View account →</b>
+          </a>
+        </div>
       </section>
 
-      <section class="promo-offer" aria-label="Welcome promotion" data-view-membership="arena">
-        <div class="promo-icon">✦</div>
-        <div>
-          <p class="eyebrow">YOUR WELCOME PLAY GRANT</p>
-          <strong>$1,000.00</strong>
-          <span>One-time promo grant is credited to your verified account. No deposit required.</span>
-        </div>
-        <span class="promo-tag">PROMO CREDIT</span>
-      </section>
-
-      <section class="panel aviator-panel" id="aviator-module" aria-labelledby="aviator-title" data-view-membership="arena">
+      <section class="panel aviator-panel" id="aviator-module" aria-labelledby="aviator-title" data-view-membership="aviator">
         <div class="panel-heading">
           <div><p class="eyebrow">AVIATOR · FLIGHT ARENA</p><h2 id="aviator-title">Catch the flight.</h2></div>
           <div class="aviator-heading-actions">
@@ -98,10 +125,7 @@
           <span id="betting-window">BETTING WINDOW —</span>
         </div>
         <div class="aviator-arena-footer">
-          <div class="recent-crashes">
-            <small>RECENT CRASHES</small>
-            <span>1.42x</span><span>2.18x</span><span>1.06x</span><span>4.72x</span><span>1.88x</span>
-          </div>
+          <span class="round-details-note">Server-owned round and settlement</span>
           <div class="flight-bet-actions">
             <button id="aviator-manual" class="button button-outline" type="button">Manual cash-out</button>
             <button id="aviator-auto" class="button button-primary" type="button">Auto cash-out</button>
@@ -110,24 +134,53 @@
         <p class="preview-disclaimer">Displayed crash badges and practice flight are illustrative only. Live round outcomes come from the server.</p>
       </section>
 
-      <section class="panel view-section" id="market-board" aria-labelledby="football-title" data-view-membership="markets">
+      <section class="panel event-section" id="market-board" aria-labelledby="market-board-title" data-view-membership="markets" data-event-view="markets">
         <div class="panel-heading">
-          <div><p class="eyebrow">MARKET BOARD · ALL SPORTS</p><h2 id="all-sports">Football markets</h2></div>
-          <span id="football-count" class="status-chip">0 MATCHES</span>
+          <div><p class="eyebrow">MARKET BOARD · AVAILABLE PRICES</p><h2 id="market-board-title">Open markets</h2></div>
+          <span id="markets-count" class="status-chip">0 EVENTS</span>
         </div>
         <p id="market-access-message" class="market-access-message">PREVIEW MODE · Sign in with a verified Google account to unlock account-funded wagers.</p>
-        <p id="football-empty" class="empty-state">No verified football markets are available right now.</p>
-        <p id="live-events" class="live-events-label">LIVE EVENTS</p>
-        <div id="football-events" class="event-list" aria-label="Live football markets"></div>
+        <div class="event-filters">
+          <label>SPORT<select id="markets-sport"><option value="">All available sports</option></select></label>
+          <label>LEAGUE<select id="markets-league"><option value="">All available leagues</option></select></label>
+        </div>
+        <p id="markets-empty" class="empty-state">No open markets are available right now.</p>
+        <div id="market-events" class="event-list" aria-label="Available sports markets"></div>
       </section>
 
-      <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="arena vfs">
+      <section class="panel event-section" id="all-sports" aria-labelledby="sports-title" data-view-membership="sports" data-event-view="sports">
         <div class="panel-heading">
-          <div><p class="eyebrow">VIRTUAL FOOTBALL SIMULATION</p><h2 id="vfs-title">VFS Matchday</h2></div>
-          <span id="vfs-count" class="status-chip">0 SAVED MATCHES</span>
+          <div><p class="eyebrow">SPORT EVENTS · MANUAL BROWSE</p><h2 id="sports-title">Upcoming fixtures</h2></div>
+          <span id="sports-count" class="status-chip">0 EVENTS</span>
+        </div>
+        <div class="event-filters">
+          <label>SPORT<select id="sports-sport"><option value="">All supported sports</option></select></label>
+          <label>LEAGUE<select id="sports-league"><option value="">All available leagues</option></select></label>
+        </div>
+        <p id="sports-empty" class="empty-state">No upcoming fixtures are available for the selected filters.</p>
+        <div id="sports-events" class="event-list" aria-label="Upcoming sports events"></div>
+      </section>
+
+      <section class="panel event-section" id="live-events" aria-labelledby="live-title" data-view-membership="live" data-event-view="live">
+        <div class="panel-heading">
+          <div><p class="eyebrow">LIVE EVENTS · IN-PLAY</p><h2 id="live-title">Active real-world fixtures</h2></div>
+          <span id="live-count" class="status-chip">0 ACTIVE</span>
+        </div>
+        <div class="event-filters">
+          <label>SPORT<select id="live-sport"><option value="">All supported sports</option></select></label>
+          <label>LEAGUE<select id="live-league"><option value="">All available leagues</option></select></label>
+        </div>
+        <p id="live-empty" class="empty-state">No active live events are available right now.</p>
+        <div id="live-events-list" class="event-list" aria-label="Active live sports events"></div>
+      </section>
+
+      <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
+        <div class="panel-heading">
+          <div><p class="eyebrow">VIRTUAL FOOTBALL · SERVER SIMULATION</p><h2 id="vfs-title">VFS Matchday</h2></div>
+          <span id="vfs-count" class="status-chip">CONNECTING</span>
         </div>
         <div class="vfs-controls">
-          <label for="vfs-league">SIMULATION LEAGUE
+          <label for="vfs-league">LEAGUE
             <select id="vfs-league">
               <option value="EPL">Premier League</option>
               <option value="LALIGA">La Liga</option>
@@ -136,14 +189,19 @@
               <option value="LIGUE1">Ligue 1</option>
             </select>
           </label>
-          <button id="vfs-simulate" class="button button-primary" type="button" disabled>Simulate Match</button>
+          <div class="vfs-display-controls" role="group" aria-label="Virtual match display mode">
+            <button id="vfs-watch-mode" class="button button-primary" type="button" aria-pressed="true">Watch match</button>
+            <button id="vfs-scores-mode" class="button button-outline" type="button" aria-pressed="false">Scores only</button>
+            <button id="vfs-fast-mode" class="button button-outline" type="button" aria-pressed="false">Fast view</button>
+          </div>
         </div>
-        <p id="vfs-message" class="vfs-message" role="status">Sign in to generate a server-saved practice result.</p>
-        <p id="vfs-empty" class="empty-state">No virtual matches have been saved yet.</p>
+        <p id="vfs-message" class="vfs-message" role="status">Waiting for the server to schedule the next match.</p>
+        <p class="small-note">Fast view accelerates visuals only. The server betting countdown and settlement timing are unchanged.</p>
+        <p id="vfs-empty" class="empty-state">Waiting for the first scheduled match.</p>
         <div id="vfs-events" class="event-list"></div>
-        <div id="practice-match" class="practice-match" aria-label="Animated virtual football pitch" hidden>
+        <div id="practice-match" class="practice-match" aria-label="Virtual football match view" hidden>
           <div class="practice-heading">
-            <div><span class="practice-kicker">DATABASE SIMULATION</span><strong>Latest saved result</strong></div>
+            <div><span class="practice-kicker">SERVER SIMULATION</span><strong>Selected match</strong></div>
             <span id="practice-status" class="practice-live">WAITING</span>
           </div>
           <div class="practice-scoreboard">
@@ -151,8 +209,8 @@
             <strong id="practice-score" class="practice-score">— — —</strong>
             <div class="practice-away"><strong id="practice-away-name">—</strong><small>AWAY</small></div>
           </div>
-          <div class="practice-clock"><span id="practice-minute">FT</span><span id="practice-possession">SERVER-SAVED RESULT</span></div>
-          <svg id="practice-pitch" class="practice-pitch" viewBox="0 0 800 420" role="img" aria-label="Animated virtual football pitch showing a server-saved practice result">
+          <div class="practice-clock"><span id="practice-minute">—</span><span id="practice-possession">SERVER ROUND STATUS</span></div>
+          <svg id="practice-pitch" class="practice-pitch" viewBox="0 0 800 420" role="img" aria-label="Animated virtual football pitch for the selected VFS match">
             <rect class="pitch-grass" x="10" y="10" width="780" height="400" rx="8" />
             <rect class="pitch-boundary" x="28" y="28" width="744" height="364" />
             <path class="pitch-markings" d="M 400 28 V 392 M 28 210 H 110 V 115 H 28 M 28 305 H 110 V 210 M 772 210 H 690 V 115 H 772 M 772 305 H 690 V 210" />
@@ -172,7 +230,7 @@
             </g>
             <circle id="practice-ball" class="practice-ball" cx="400" cy="210" r="7" />
           </svg>
-          <p class="practice-disclaimer">Results and standings are generated and saved by the server in the VFS SQL tables. These practice matches have no odds and are not wagerable.</p>
+          <p class="practice-disclaimer">Scores, odds, wagers, and payouts are recorded and settled by the server. Guests can follow rounds but cannot wager.</p>
         </div>
         <div class="league-source">
           <div class="league-source-heading"><strong>2026/27 Virtual League Tables</strong><span>SQL SOURCE</span></div>
@@ -233,7 +291,7 @@
       </section>
     </main>
 
-    <aside class="right-rail" aria-label="Bet slip" data-view-membership="arena markets">
+    <aside class="right-rail" aria-label="Bet slip" data-view-membership="aviator markets sports live vfs">
       <div class="rail-heading">
         <div><p class="eyebrow">YOUR WAGERS</p><h2>Bet Slip</h2></div>
         <span id="slip-selection-count" class="slip-badge">0</span>
@@ -258,6 +316,20 @@
           <button id="football-submit" class="button button-primary place-bet" type="submit" disabled>Place wager</button>
           <p id="football-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
         </form>
+        <form id="vfs-form" class="rail-wager-form" hidden>
+          <div id="vfs-selected-market" class="selection-summary">Choose a VFS outcome during the betting countdown.</div>
+          <div class="slip-odds-row"><span>FIXED PRE-MATCH ODDS</span><strong id="vfs-odds">—</strong></div>
+          <label for="vfs-stake">Stake</label>
+          <div class="stake-entry"><span>$</span><input id="vfs-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
+          <div class="stake-chips" data-stake-target="vfs-stake">
+            <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
+            <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
+            <button type="button" data-stake="max">MAX</button>
+          </div>
+          <div class="potential-return"><span>EST. RETURN</span><strong id="vfs-return">$0.00</strong></div>
+          <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Place VFS wager</button>
+          <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place an account-funded wager.</p>
+        </form>
         <form id="aviator-form" class="rail-wager-form" hidden>
           <div class="selection-summary"><strong>AVIATOR FLIGHT</strong><span id="aviator-slip-mode">Manual cash-out</span></div>
           <div class="slip-odds-row"><span>LIVE MULTIPLIER</span><strong id="aviator-slip-odds">—</strong></div>
@@ -275,7 +347,7 @@
           <button id="aviator-cashout" class="button button-secondary place-bet" type="button" disabled>Cash out</button>
           <p id="aviator-message" class="inline-message" role="status" aria-live="polite">Sign in and wait for an open round.</p>
         </form>
-        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select an event price or choose a flight wager to get started.</small></div>
+        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select an event price, VFS outcome, or flight wager to get started.</small></div>
         <p class="parlay-note">Accumulator bets are not available yet. Add one selection at a time.</p>
       </div>
       <div id="bets-slip" class="slip-content" hidden>
