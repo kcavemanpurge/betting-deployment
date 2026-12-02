@@ -30,10 +30,11 @@ interface UserRow extends QueryResultRow {
 interface WagerRow extends QueryResultRow {
   wager_id: string;
   user_id: string;
-  wager_type: 'FOOTBALL' | 'AVIATOR';
+  wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS';
   fixture_id: string | null;
   market_id: string | null;
   round_id: string | null;
+  vfs_round_id?: string | null;
   selection_key: string | null;
   stake_units: string;
   promo_stake_units: string;
@@ -204,6 +205,7 @@ function wagerResponse(row: WagerRow): Record<string, string | null> {
     fixtureId: row.fixture_id,
     marketId: row.market_id,
     roundId: row.round_id,
+    vfsRoundId: row.vfs_round_id ?? null,
     selection: row.selection_key,
     odds: row.odds_x10000 ? formatUnits(row.odds_x10000) : null,
     autoCashout: row.auto_cashout_x10000 ? formatUnits(row.auto_cashout_x10000) : null,
@@ -239,7 +241,7 @@ async function debitStake(
   user: UserRow,
   stake: bigint,
   wagerId: string,
-  wagerType: 'FOOTBALL' | 'AVIATOR'
+  wagerType: 'FOOTBALL' | 'AVIATOR' | 'VFS'
 ): Promise<{ promo: bigint; withdrawable: bigint }> {
   const split = splitStake(stake, user);
   await client.query(
@@ -253,7 +255,9 @@ async function debitStake(
   await insertLedger(client, {
     userId: user.firebase_uid,
     wagerId,
-    type: wagerType === 'FOOTBALL' ? 'FOOTBALL_STAKE' : 'AVIATOR_STAKE',
+    type: wagerType === 'FOOTBALL'
+      ? 'FOOTBALL_STAKE'
+      : wagerType === 'AVIATOR' ? 'AVIATOR_STAKE' : 'VFS_STAKE',
     promoDelta: -split.promo,
     withdrawableDelta: -split.withdrawable,
     idempotencyKey: `stake:${wagerId}`
@@ -326,6 +330,89 @@ export async function placeFootballWager(
     const wager = wagerResult.rows[0];
     if (!wager) throw new Error('Football wager could not be created.');
     await debitStake(client, user, stake, wager.wager_id, 'FOOTBALL');
+    return wagerResponse(wager);
+  });
+}
+
+export async function placeVirtualFootballWager(
+  pool: Pool,
+  input: {
+    userId: string;
+    roundId: string;
+    selection: 'HOME' | 'DRAW' | 'AWAY';
+    stake: string;
+    idempotencyKey: string;
+  }
+): Promise<Record<string, string | null>> {
+  const stake = parseUnits(input.stake);
+  if (stake <= 0n || stake > MAX_STAKE_UNITS) {
+    throw new DomainError('Stake is outside the allowed range.', 400);
+  }
+  const request = {
+    type: 'VFS',
+    roundId: input.roundId,
+    selection: input.selection,
+    stake: input.stake
+  };
+  const requestHash = hashRequest(request);
+  const idempotencyKey = validateIdempotencyKey(input.idempotencyKey);
+
+  return inTransaction(pool, async (client) => {
+    const prior = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
+    if (prior) return wagerResponse(prior);
+
+    const roundResult = await client.query<{
+      round_id: string;
+      status: string;
+      betting_open: boolean;
+      home_odds_x10000: string;
+      draw_odds_x10000: string;
+      away_odds_x10000: string;
+    }>(
+      `SELECT round_id, status, betting_closes_at > NOW() AS betting_open,
+              home_odds_x10000, draw_odds_x10000, away_odds_x10000
+       FROM vfs_rounds WHERE round_id = $1 FOR UPDATE`,
+      [input.roundId]
+    );
+    const round = roundResult.rows[0];
+    if (!round) throw new DomainError('Virtual football round not found.', 404);
+    if (round.status !== 'BETTING' || !round.betting_open) {
+      throw new DomainError('Betting is closed for this virtual football match.', 409);
+    }
+
+    const odds = {
+      HOME: round.home_odds_x10000,
+      DRAW: round.draw_odds_x10000,
+      AWAY: round.away_odds_x10000
+    }[input.selection];
+    const user = await lockUser(client, input.userId);
+    const rechecked = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
+    if (rechecked) return wagerResponse(rechecked);
+    const split = splitStake(stake, user);
+    const wagerResult = await client.query<WagerRow>(
+      `INSERT INTO wagers
+        (user_id, wager_type, vfs_round_id, selection_key, stake_units,
+         promo_stake_units, withdrawable_stake_units, odds_x10000, idempotency_key, request_hash)
+       VALUES ($1, 'VFS', $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING wager_id, user_id, wager_type, fixture_id, market_id, round_id, vfs_round_id,
+                 selection_key, stake_units, promo_stake_units, withdrawable_stake_units,
+                 odds_x10000, auto_cashout_x10000, settled_multiplier_x10000,
+                 status, payout_units, request_hash`,
+      [
+        input.userId,
+        round.round_id,
+        input.selection,
+        stake.toString(),
+        split.promo.toString(),
+        split.withdrawable.toString(),
+        odds,
+        idempotencyKey,
+        requestHash
+      ]
+    );
+    const wager = wagerResult.rows[0];
+    if (!wager) throw new Error('Virtual football wager could not be created.');
+    await debitStake(client, user, stake, wager.wager_id, 'VFS');
     return wagerResponse(wager);
   });
 }
@@ -425,6 +512,56 @@ export async function settleFootballFixture(
       settledWagers: wagersResult.rowCount ?? wagersResult.rows.length
     };
   });
+}
+
+export async function settleVirtualFootballWagers(
+  client: PoolClient,
+  roundId: string,
+  result: 'HOME' | 'DRAW' | 'AWAY'
+): Promise<number> {
+  const wagersResult = await client.query<WagerRow>(
+    `SELECT wager_id, user_id, wager_type, fixture_id, market_id, round_id, vfs_round_id,
+            selection_key, stake_units, promo_stake_units, withdrawable_stake_units,
+            odds_x10000, auto_cashout_x10000, status, payout_units, request_hash
+     FROM wagers
+     WHERE vfs_round_id = $1 AND wager_type = 'VFS' AND status = 'OPEN'
+     ORDER BY user_id, placed_at, wager_id
+     FOR UPDATE`,
+    [roundId]
+  );
+
+  for (const wager of wagersResult.rows) {
+    const won = wager.selection_key === result;
+    let promoCredit = 0n;
+    let withdrawableCredit = 0n;
+    let payout = 0n;
+    if (won) {
+      const stake = BigInt(wager.stake_units);
+      payout = calculatePayout(stake, BigInt(wager.odds_x10000 ?? '0'));
+      promoCredit = BigInt(wager.promo_stake_units);
+      withdrawableCredit = BigInt(wager.withdrawable_stake_units) + payout - stake;
+      await client.query(
+        `UPDATE users SET promo_balance = promo_balance + $2,
+             withdrawable_balance = withdrawable_balance + $3, updated_at = NOW()
+         WHERE firebase_uid = $1`,
+        [wager.user_id, promoCredit.toString(), withdrawableCredit.toString()]
+      );
+    }
+    await client.query(
+      `UPDATE wagers SET status = $2, payout_units = $3, settled_at = NOW() WHERE wager_id = $1`,
+      [wager.wager_id, won ? 'WON' : 'LOST', payout.toString()]
+    );
+    await insertLedger(client, {
+      userId: wager.user_id,
+      wagerId: wager.wager_id,
+      type: won ? 'VFS_WIN' : 'VFS_LOSS',
+      promoDelta: promoCredit,
+      withdrawableDelta: withdrawableCredit,
+      idempotencyKey: `vfs:settlement:${wager.wager_id}`
+    });
+  }
+
+  return wagersResult.rowCount ?? wagersResult.rows.length;
 }
 
 export async function placeAviatorWager(

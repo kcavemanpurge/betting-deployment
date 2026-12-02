@@ -92,7 +92,7 @@ test('football feed marks future Odds API events scheduled', () => {
   assert.equal(event?.status, 'SCHEDULED');
 });
 
-test('football feed ignores malformed events and incomplete 1X2 markets', () => {
+test('soccer feed ignores malformed events and incomplete 1X2 markets', () => {
   const incomplete = normalizeFootballEvent({
     id: 'feed-event-456',
     home_team: 'Home FC',
