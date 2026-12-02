@@ -10,7 +10,7 @@
     "dev": "tsx watch server/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "tsx --test server/settlement.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts",
+    "test": "tsx --test server/settlement.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts",
     "check": "npm run build && node --check public/app.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
     "migrate": "tsx server/migrate.ts",
     "config:public": "node scripts/configure-public.mjs",

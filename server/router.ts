@@ -1,8 +1,10 @@
 import { Router, type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
+import express from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Pool } from 'pg';
 import { z, ZodError } from 'zod';
 import {
+  cashoutFootballWager,
   cashoutAviatorWager,
   DomainError,
   ensureUser,
@@ -17,6 +19,11 @@ import {
 import { requestWithdrawal } from './withdrawals.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 import { supportedLeagues } from './footballFeedWorker.js';
+import {
+  decryptKycDocument,
+  encryptKycDocument,
+  isAllowedKycMimeType
+} from './accountVerification.js';
 
 declare global {
   namespace Express {
@@ -50,17 +57,55 @@ const withdrawalSchema = z.object({
   amount: z.string().max(32),
   destinationAddress: z.string().min(32).max(44)
 }).strict();
+const accountProfileSchema = z.object({
+  firstName: z.string().trim().min(1).max(80),
+  lastName: z.string().trim().min(1).max(80),
+  countryCode: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/)
+}).strict();
+const kycReviewSchema = z.object({
+  status: z.enum(['APPROVED', 'REJECTED']),
+  reviewNote: z.string().trim().max(500).optional()
+}).strict();
 
 const footballSettlementSchema = z.object({
   fixtureId: z.string().uuid(),
-  result: z.enum(['HOME', 'DRAW', 'AWAY'])
+  homeGoals: z.number().int().min(0).max(999),
+  awayGoals: z.number().int().min(0).max(999)
 }).strict();
 
 const virtualFootballWagerSchema = z.object({
   roundId: z.string().uuid(),
-  selection: z.enum(['HOME', 'DRAW', 'AWAY']),
+  marketId: z.string().uuid(),
   stake: z.string().max(32)
 }).strict();
+
+function marketSelectionLabel(
+  marketKey: string,
+  selectionKey: string,
+  line: string | null,
+  teamKey: string | null,
+  homeTeam: string,
+  awayTeam: string
+): string {
+  const teamName = teamKey === 'HOME' ? homeTeam : teamKey === 'AWAY' ? awayTeam : '';
+  const formattedLine = line === null ? '' : String(Number(line));
+  if (marketKey === 'TOTALS') return `${selectionKey} ${formattedLine}`;
+  if (marketKey === 'TEAM_TOTALS') return `${teamName} ${selectionKey} ${formattedLine}`;
+  if (marketKey === 'SPREADS') {
+    const handicap = line === null ? '' : `${Number(line) > 0 ? '+' : ''}${formattedLine}`;
+    return `${teamName} ${handicap}`.trim();
+  }
+  if (marketKey === 'BOTH_TEAMS_SCORE') return `Both teams score · ${selectionKey}`;
+  if (marketKey === 'DOUBLE_CHANCE') {
+    return ({
+      HOME_DRAW: `${homeTeam} or Draw`,
+      HOME_AWAY: `${homeTeam} or ${awayTeam}`,
+      DRAW_AWAY: `Draw or ${awayTeam}`
+    } as Record<string, string>)[selectionKey] ?? selectionKey;
+  }
+  if (marketKey === 'DRAW_NO_BET') return `${teamName || selectionKey} · Draw no bet`;
+  return selectionKey === 'HOME' ? homeTeam : selectionKey === 'AWAY' ? awayTeam : selectionKey;
+}
 
 const bearerValue = (req: Request): string | null => {
   const header = req.get('authorization');
@@ -183,6 +228,8 @@ export function createApiRouter(
           market_id: string;
           market_key: string;
           selection_key: string;
+          line_x10000: string | null;
+          team_key: string | null;
           odds_x10000: string;
           status: string;
         }>;
@@ -194,7 +241,9 @@ export function createApiRouter(
                     'market_id', m.market_id,
                     'market_key', m.market_key,
                     'selection_key', m.selection_key,
-                    'odds_x10000', m.odds_x10000,
+                    'line_x10000', m.line_x10000::TEXT,
+                    'team_key', m.team_key,
+                    'odds_x10000', m.odds_x10000::TEXT,
                     'status', m.status
                   ) ORDER BY m.selection_key) FILTER (WHERE m.market_id IS NOT NULL),
                   '[]'::json
@@ -223,6 +272,16 @@ export function createApiRouter(
           market_id: market.market_id,
           market_key: market.market_key,
           selection_key: market.selection_key,
+          line: market.line_x10000 === null ? null : formatUnits(market.line_x10000),
+          team_key: market.team_key,
+          label: marketSelectionLabel(
+            market.market_key,
+            market.selection_key,
+            market.line_x10000 === null ? null : formatUnits(market.line_x10000),
+            market.team_key,
+            fixture.home_team,
+            fixture.away_team
+          ),
           odds: formatUnits(market.odds_x10000),
           status: market.status
         }));
@@ -242,6 +301,16 @@ export function createApiRouter(
           market_odds: marketOdds
         };
       });
+      const crashHistoryResult = await pool.query<{
+        crash_multiplier_x10000: string;
+        crashed_at: Date;
+      }>(
+        `SELECT crash_multiplier_x10000, crashed_at
+         FROM aviator_rounds
+         WHERE status = 'CRASHED' AND crashed_at IS NOT NULL
+         ORDER BY crashed_at DESC
+         LIMIT 10`
+      );
 
       const response: Record<string, unknown> = {
         server_epoch_ms: Date.now(),
@@ -253,7 +322,11 @@ export function createApiRouter(
           sport
         })),
         events,
-        aviator_round: await currentPublicRound(pool)
+        aviator_round: await currentPublicRound(pool),
+        aviator_crash_history: crashHistoryResult.rows.map((round) => ({
+          multiplier: formatUnits(round.crash_multiplier_x10000),
+          crashed_at: round.crashed_at.toISOString()
+        }))
       };
       if (req.sovereignIdentity) {
         const user = await ensureUser(pool, req.sovereignIdentity);
@@ -352,13 +425,35 @@ export function createApiRouter(
         home_goals: number | null;
         away_goals: number | null;
         result_selection: 'HOME' | 'DRAW' | 'AWAY' | null;
+        markets: Array<{
+          vfs_market_id: string;
+          market_key: string;
+          selection_key: string;
+          line_x10000: string | null;
+          team_key: string | null;
+          odds_x10000: string;
+          status: string;
+        }>;
       }>(
         `SELECT r.round_id, r.league_code, l.league_name, r.home_team, r.away_team,
                 r.status, r.home_odds_x10000, r.draw_odds_x10000, r.away_odds_x10000,
                 r.betting_closes_at, r.started_at, r.settles_at, r.settled_at,
-                r.home_goals, r.away_goals, r.result_selection
+                r.home_goals, r.away_goals, r.result_selection,
+                COALESCE(vm.markets, '[]'::json) AS markets
          FROM vfs_rounds r
          JOIN football_leagues_2627 l ON l.league_code = r.league_code
+         LEFT JOIN LATERAL (
+           SELECT json_agg(json_build_object(
+             'vfs_market_id', m.vfs_market_id,
+             'market_key', m.market_key,
+             'selection_key', m.selection_key,
+             'line_x10000', m.line_x10000::TEXT,
+             'team_key', m.team_key,
+             'odds_x10000', m.odds_x10000::TEXT,
+             'status', m.status
+           ) ORDER BY m.market_key, m.line_x10000 NULLS FIRST, m.team_key, m.selection_key) AS markets
+           FROM vfs_markets m WHERE m.round_id = r.round_id
+         ) vm ON TRUE
          WHERE r.status IN ('BETTING', 'RUNNING')
             OR (r.status = 'SETTLED' AND r.settled_at >= NOW() - INTERVAL '24 hours')
          ORDER BY CASE WHEN r.status IN ('BETTING', 'RUNNING') THEN 0 ELSE 1 END,
@@ -384,7 +479,16 @@ export function createApiRouter(
           settled_at: round.settled_at?.toISOString() ?? null,
           home_goals: round.home_goals,
           away_goals: round.away_goals,
-          result_selection: round.result_selection
+          result_selection: round.result_selection,
+          markets: round.markets.map((market) => ({
+            market_id: market.vfs_market_id,
+            market_key: market.market_key,
+            selection_key: market.selection_key,
+            line: market.line_x10000 === null ? null : formatUnits(market.line_x10000),
+            team_key: market.team_key,
+            odds: formatUnits(market.odds_x10000),
+            status: market.status
+          }))
         }))
       });
     } catch (error) {
@@ -407,9 +511,288 @@ export function createApiRouter(
     }
   });
 
+  router.get('/account/me', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const user = await ensureUser(pool, identity);
+      const [profileResult, verificationResult] = await Promise.all([
+        pool.query<{
+          first_name: string;
+          last_name: string;
+          country_code: string;
+        }>(
+          `SELECT first_name, last_name, country_code
+           FROM account_profiles WHERE firebase_uid = $1`,
+          [identity.uid]
+        ),
+        pool.query<{
+          submission_id: string;
+          country_code: string;
+          document_type: string;
+          status: string;
+          review_note: string | null;
+          updated_at: Date;
+        }>(
+          `SELECT submission_id, country_code, document_type, status, review_note, updated_at
+           FROM kyc_submissions
+           WHERE firebase_uid = $1
+           ORDER BY created_at DESC
+           LIMIT 1`,
+          [identity.uid]
+        )
+      ]);
+      const profile = profileResult.rows[0];
+      const verification = verificationResult.rows[0];
+      res.json({
+        profile: profile
+          ? {
+              firstName: profile.first_name,
+              lastName: profile.last_name,
+              email: user.email,
+              countryCode: profile.country_code
+            }
+          : null,
+        kycStatus: verification?.status ?? 'NOT_SUBMITTED',
+        kycCountryCode: verification?.country_code ?? null,
+        kycDocumentType: verification?.document_type ?? null,
+        kycReviewNote: verification?.status === 'REJECTED' ? verification.review_note : null,
+        kycUpdatedAt: verification?.updated_at.toISOString() ?? null,
+        isAdmin: identity.admin
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put('/account/profile', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const body = parseBody(accountProfileSchema, req.body);
+      await ensureUser(pool, identity);
+      const result = await pool.query(
+        `INSERT INTO account_profiles
+          (firebase_uid, first_name, last_name, country_code)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (firebase_uid) DO UPDATE
+           SET first_name = EXCLUDED.first_name,
+               last_name = EXCLUDED.last_name,
+               country_code = EXCLUDED.country_code,
+               updated_at = NOW()`,
+        [identity.uid, body.firstName, body.lastName, body.countryCode]
+      );
+      res.json({ saved: result.rowCount === 1 });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    '/account/kyc/document',
+    authenticate(verifyToken),
+    express.raw({ type: ['application/pdf', 'image/jpeg', 'image/png'], limit: '5mb' }),
+    async (req, res, next) => {
+      const client = await pool.connect();
+      try {
+        const identity = identityFrom(req);
+        const mimeType = (req.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
+        const countryCode = (req.get('x-kyc-country') ?? '').trim().toUpperCase();
+        const documentType = req.get('x-kyc-document-type') ?? '';
+        if (!isAllowedKycMimeType(mimeType)) {
+          throw new DomainError('Upload a JPEG, PNG, or PDF government-issued ID.', 400);
+        }
+        if (!/^[A-Z]{2}$/.test(countryCode) ||
+            !['PASSPORT', 'NATIONAL_ID', 'DRIVERS_LICENSE'].includes(documentType)) {
+          throw new DomainError('Choose a valid issuing country and document type.', 400);
+        }
+        if (!Buffer.isBuffer(req.body) || req.body.length < 1 || req.body.length > 5 * 1024 * 1024) {
+          throw new DomainError('The identity document must be between 1 byte and 5 MB.', 400);
+        }
+        const document = encryptKycDocument(req.body);
+
+        await client.query('BEGIN');
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('kyc:' || $1))", [identity.uid]);
+        const profile = await client.query(
+          `SELECT 1 FROM account_profiles WHERE firebase_uid = $1 FOR UPDATE`,
+          [identity.uid]
+        );
+        if (!profile.rowCount) {
+          throw new DomainError('Save your account profile before submitting identity verification.', 409);
+        }
+        const latest = await client.query<{ status: string }>(
+          `SELECT status FROM kyc_submissions
+           WHERE firebase_uid = $1
+           ORDER BY created_at DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [identity.uid]
+        );
+        if (latest.rows[0]?.status === 'PENDING') {
+          throw new DomainError('Your identity document is already awaiting manual review.', 409);
+        }
+        if (latest.rows[0]?.status === 'APPROVED') {
+          throw new DomainError('Your identity verification is already approved.', 409);
+        }
+        const submission = await client.query<{ submission_id: string; status: string }>(
+          `INSERT INTO kyc_submissions
+            (firebase_uid, country_code, document_type, document_mime,
+             encrypted_document, encryption_iv, encryption_tag, document_sha256)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           RETURNING submission_id, status`,
+          [
+            identity.uid,
+            countryCode,
+            documentType,
+            mimeType,
+            document.ciphertext,
+            document.iv,
+            document.authTag,
+            document.sha256
+          ]
+        );
+        await client.query('COMMIT');
+        res.status(201).json({
+          submissionId: submission.rows[0]?.submission_id,
+          status: submission.rows[0]?.status
+        });
+      } catch (error) {
+        await client.query('ROLLBACK');
+        next(error);
+      } finally {
+        client.release();
+      }
+    }
+  );
+
+  router.get('/admin/kyc/pending', authenticate(verifyToken, false, true), async (_req, res, next) => {
+    try {
+      const result = await pool.query<{
+        submission_id: string;
+        firebase_uid: string;
+        email: string | null;
+        first_name: string | null;
+        last_name: string | null;
+        country_code: string;
+        document_type: string;
+        document_mime: string;
+        document_sha256: string;
+        created_at: Date;
+      }>(
+        `SELECT k.submission_id, k.firebase_uid, u.email, p.first_name, p.last_name,
+                k.country_code, k.document_type, k.document_mime, k.document_sha256, k.created_at
+         FROM kyc_submissions k
+         JOIN users u ON u.firebase_uid = k.firebase_uid
+         LEFT JOIN account_profiles p ON p.firebase_uid = k.firebase_uid
+         WHERE k.status = 'PENDING'
+         ORDER BY k.created_at
+         LIMIT 100`
+      );
+      res.json({
+        submissions: result.rows.map((row) => ({
+          submissionId: row.submission_id,
+          userId: row.firebase_uid,
+          email: row.email,
+          firstName: row.first_name,
+          lastName: row.last_name,
+          countryCode: row.country_code,
+          documentType: row.document_type,
+          documentMime: row.document_mime,
+          documentSha256: row.document_sha256,
+          submittedAt: row.created_at.toISOString()
+        }))
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get(
+    '/admin/kyc/:submissionId/document',
+    authenticate(verifyToken, false, true),
+    async (req, res, next) => {
+      try {
+        const result = await pool.query<{
+          document_mime: string;
+          encrypted_document: Buffer;
+          encryption_iv: Buffer;
+          encryption_tag: Buffer;
+        }>(
+          `SELECT document_mime, encrypted_document, encryption_iv, encryption_tag
+           FROM kyc_submissions WHERE submission_id = $1`,
+          [req.params.submissionId]
+        );
+        const document = result.rows[0];
+        if (!document) throw new DomainError('Identity document not found.', 404);
+        await pool.query(
+          `INSERT INTO kyc_document_access_log (submission_id, reviewer_uid)
+           VALUES ($1, $2)`,
+          [req.params.submissionId, identityFrom(req).uid]
+        );
+        const plaintext = decryptKycDocument(
+          document.encrypted_document,
+          document.encryption_iv,
+          document.encryption_tag
+        );
+        res.set({
+          'Cache-Control': 'no-store',
+          'Content-Disposition': 'attachment; filename="identity-document"',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        res.type(document.document_mime).send(plaintext);
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/kyc/:submissionId/review',
+    authenticate(verifyToken, false, true),
+    async (req, res, next) => {
+      const client = await pool.connect();
+      try {
+        const identity = identityFrom(req);
+        const body = parseBody(kycReviewSchema, req.body);
+        await client.query('BEGIN');
+        const submission = await client.query<{ status: string }>(
+          `SELECT status FROM kyc_submissions WHERE submission_id = $1 FOR UPDATE`,
+          [req.params.submissionId]
+        );
+        if (!submission.rows[0]) throw new DomainError('Identity submission not found.', 404);
+        if (submission.rows[0].status !== 'PENDING') {
+          throw new DomainError('This identity submission has already been reviewed.', 409);
+        }
+        await client.query(
+          `UPDATE kyc_submissions
+           SET status = $2, reviewer_uid = $3, review_note = $4,
+               reviewed_at = NOW(), updated_at = NOW()
+           WHERE submission_id = $1`,
+          [
+            req.params.submissionId,
+            body.status,
+            identity.uid,
+            body.reviewNote ?? null
+          ]
+        );
+        await client.query('COMMIT');
+        res.json({ submissionId: req.params.submissionId, status: body.status });
+      } catch (error) {
+        await client.query('ROLLBACK');
+        next(error);
+      } finally {
+        client.release();
+      }
+    }
+  );
+
   router.get('/wagers/me', authenticate(verifyToken), async (req, res, next) => {
     try {
       const identity = identityFrom(req);
+      const requestedType = req.query.type;
+      if (requestedType !== undefined && typeof requestedType !== 'string') {
+        throw new DomainError('Choose a valid wager history type.', 400);
+      }
+      const typeResult = z.enum(['FOOTBALL', 'AVIATOR', 'VFS']).optional().safeParse(requestedType);
+      if (!typeResult.success) throw new DomainError('Choose a valid wager history type.', 400);
       const result = await pool.query<{
         wager_id: string;
         wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS';
@@ -425,6 +808,10 @@ export function createApiRouter(
         league: string | null;
         home_team: string | null;
         away_team: string | null;
+        market_key: string | null;
+        line_x10000: string | null;
+        team_key: string | null;
+        cashout_offer_units: string | null;
       }>(
         `SELECT w.wager_id, w.wager_type, w.status, w.selection_key,
                 w.stake_units, w.payout_units, w.odds_x10000,
@@ -432,15 +819,31 @@ export function createApiRouter(
                 w.placed_at, w.settled_at,
                 COALESCE(f.league, l.league_name) AS league,
                 COALESCE(f.home_team, vr.home_team) AS home_team,
-                COALESCE(f.away_team, vr.away_team) AS away_team
+                COALESCE(f.away_team, vr.away_team) AS away_team,
+                COALESCE(fm.market_key, vm.market_key) AS market_key,
+                COALESCE(fm.line_x10000, vm.line_x10000) AS line_x10000,
+                COALESCE(fm.team_key, vm.team_key) AS team_key,
+                CASE WHEN w.wager_type = 'FOOTBALL' AND w.status = 'OPEN'
+                          AND f.status = 'LIVE' AND fm.status = 'OPEN'
+                          AND fm.updated_at >= NOW() - INTERVAL '2 minutes'
+                     THEN GREATEST(0, TRUNC(
+                       TRUNC(
+                         w.stake_units::numeric * w.odds_x10000::numeric /
+                         fm.odds_x10000::numeric
+                       ) * 98 / 100
+                     ))::bigint::text
+                     ELSE NULL
+                END AS cashout_offer_units
          FROM wagers w
          LEFT JOIN visual_football_fixtures f ON f.fixture_id = w.fixture_id
+         LEFT JOIN football_markets fm ON fm.market_id = w.market_id
          LEFT JOIN vfs_rounds vr ON vr.round_id = w.vfs_round_id
+         LEFT JOIN vfs_markets vm ON vm.vfs_market_id = w.vfs_market_id
          LEFT JOIN football_leagues_2627 l ON l.league_code = vr.league_code
-         WHERE w.user_id = $1
+         WHERE w.user_id = $1 AND ($2::TEXT IS NULL OR w.wager_type = $2)
          ORDER BY w.placed_at DESC
          LIMIT 50`,
-        [identity.uid]
+        [identity.uid, typeResult.data ?? null]
       );
       res.json({
         wagers: result.rows.map((wager) => ({
@@ -448,6 +851,16 @@ export function createApiRouter(
           wager_type: wager.wager_type,
           status: wager.status,
           selection_key: wager.selection_key,
+          selection_label: wager.market_key && wager.selection_key
+            ? marketSelectionLabel(
+                wager.market_key,
+                wager.selection_key,
+                wager.line_x10000 === null ? null : formatUnits(wager.line_x10000),
+                wager.team_key,
+                wager.home_team ?? 'Home',
+                wager.away_team ?? 'Away'
+              )
+            : wager.selection_key,
           stake: formatUnits(wager.stake_units),
           payout: formatUnits(wager.payout_units),
           odds: wager.odds_x10000 ? formatUnits(wager.odds_x10000) : null,
@@ -456,6 +869,9 @@ export function createApiRouter(
             : null,
           settled_multiplier: wager.settled_multiplier_x10000
             ? formatUnits(wager.settled_multiplier_x10000)
+            : null,
+          cashout_offer: wager.cashout_offer_units
+            ? formatUnits(wager.cashout_offer_units)
             : null,
           placed_at: wager.placed_at.toISOString(),
           settled_at: wager.settled_at?.toISOString() ?? null,
@@ -582,7 +998,7 @@ export function createApiRouter(
       const wager = await placeVirtualFootballWager(pool, {
         userId: identity.uid,
         roundId: body.roundId,
-        selection: body.selection,
+        marketId: body.marketId,
         stake: body.stake,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
       });
@@ -611,13 +1027,27 @@ export function createApiRouter(
     }
   });
 
+  router.post('/cashout/football', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const body = parseBody(cashoutSchema, req.body);
+      res.json(await cashoutFootballWager(pool, {
+        userId: identity.uid,
+        wagerId: body.wagerId
+      }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post('/settle/football', authenticate(verifyToken, false, true), async (req, res, next) => {
     try {
       const identity = identityFrom(req);
       const body = parseBody(footballSettlementSchema, req.body);
       const result = await settleFootballFixture(pool, {
         fixtureId: body.fixtureId,
-        result: body.result,
+        homeGoals: body.homeGoals,
+        awayGoals: body.awayGoals,
         adminUid: identity.uid,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
       });

@@ -33,6 +33,9 @@ test('virtual football odds are rating-informed and remain above even money', ()
 
 test('the round worker opens a timed betting window using a server-selected fixture', async () => {
   const { pool, statements } = fakePool(async (sql) => {
+    if (sql.includes('INSERT INTO vfs_rounds')) {
+      return { rows: [{ round_id: 'round-created' }], rowCount: 1 };
+    }
     if (sql.includes('FROM vfs_rounds')) return { rows: [], rowCount: 0 };
     if (sql.includes('FROM football_teams_2627 home')) {
       return {
@@ -56,6 +59,7 @@ test('the round worker opens a timed betting window using a server-selected fixt
   assert.ok(insert);
   assert.equal(insert.values?.[0], 'EPL');
   assert.equal(insert.values?.[10], 30_000);
+  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_markets')).length, 30);
   assert.ok(statements.some(({ sql }) => sql === 'COMMIT'));
   assert.equal(statements.some(({ sql }) => sql.includes('UPDATE users')), false);
 });
@@ -63,15 +67,23 @@ test('the round worker opens a timed betting window using a server-selected fixt
 test('VFS wagers debit the authenticated account and snapshot the selected odds', async () => {
   const { pool, statements } = fakePool(async (sql) => {
     if (sql.includes('FROM wagers WHERE user_id')) return { rows: [], rowCount: 0 };
+    if (sql.includes('SELECT round_id FROM vfs_markets')) {
+      return { rows: [{ round_id: 'round-1' }], rowCount: 1 };
+    }
     if (sql.includes('FROM vfs_rounds WHERE round_id')) {
       return {
+        rows: [{ status: 'BETTING', betting_open: true }],
+        rowCount: 1
+      };
+    }
+    if (sql.includes('FROM vfs_markets')) {
+      return {
         rows: [{
+          vfs_market_id: 'market-1',
           round_id: 'round-1',
-          status: 'BETTING',
-          betting_open: true,
-          home_odds_x10000: '20000',
-          draw_odds_x10000: '30000',
-          away_odds_x10000: '40000'
+          market_status: 'OPEN',
+          selection_key: 'HOME',
+          odds_x10000: '20000'
         }],
         rowCount: 1
       };
@@ -97,6 +109,7 @@ test('VFS wagers debit the authenticated account and snapshot the selected odds'
           market_id: null,
           round_id: null,
           vfs_round_id: 'round-1',
+          vfs_market_id: 'market-1',
           selection_key: 'HOME',
           stake_units: '100000',
           promo_stake_units: '100000',
@@ -117,7 +130,7 @@ test('VFS wagers debit the authenticated account and snapshot the selected odds'
   const wager = await placeVirtualFootballWager(pool, {
     userId: 'user-1',
     roundId: 'round-1',
-    selection: 'HOME',
+    marketId: 'market-1',
     stake: '10',
     idempotencyKey: 'vfs-wager-1234'
   });
@@ -136,15 +149,23 @@ test('VFS wagers debit the authenticated account and snapshot the selected odds'
 test('VFS wagers are rejected after the database betting deadline', async () => {
   const { pool, statements } = fakePool(async (sql) => {
     if (sql.includes('FROM wagers WHERE user_id')) return { rows: [], rowCount: 0 };
+    if (sql.includes('SELECT round_id FROM vfs_markets')) {
+      return { rows: [{ round_id: 'round-1' }], rowCount: 1 };
+    }
     if (sql.includes('FROM vfs_rounds WHERE round_id')) {
       return {
+        rows: [{ status: 'BETTING', betting_open: false }],
+        rowCount: 1
+      };
+    }
+    if (sql.includes('FROM vfs_markets')) {
+      return {
         rows: [{
+          vfs_market_id: 'market-1',
           round_id: 'round-1',
-          status: 'BETTING',
-          betting_open: false,
-          home_odds_x10000: '20000',
-          draw_odds_x10000: '30000',
-          away_odds_x10000: '40000'
+          market_status: 'OPEN',
+          selection_key: 'HOME',
+          odds_x10000: '20000'
         }],
         rowCount: 1
       };
@@ -156,7 +177,7 @@ test('VFS wagers are rejected after the database betting deadline', async () => 
     placeVirtualFootballWager(pool, {
       userId: 'user-1',
       roundId: 'round-1',
-      selection: 'HOME',
+      marketId: 'market-1',
       stake: '10',
       idempotencyKey: 'vfs-wager-closed'
     }),
@@ -175,6 +196,7 @@ test('the server settles VFS scores and winning balances in one database transac
     market_id: null,
     round_id: null,
     vfs_round_id: 'round-1',
+    vfs_market_id: 'market-1',
     selection_key: 'HOME',
     stake_units: '10000',
     promo_stake_units: '10000',
@@ -183,7 +205,10 @@ test('the server settles VFS scores and winning balances in one database transac
     auto_cashout_x10000: null,
     status: 'OPEN',
     payout_units: '0',
-    request_hash: 'hash'
+    request_hash: 'hash',
+    market_key: 'MATCH_RESULT',
+    line_x10000: null,
+    team_key: null
   };
   const { pool, statements } = fakePool(async (sql) => {
     if (sql.includes('FROM vfs_rounds')) {

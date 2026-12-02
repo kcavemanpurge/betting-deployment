@@ -35,9 +35,7 @@ button { cursor: pointer; }
 .brand strong { font-size: 12px; letter-spacing: .12em; }
 .brand small { margin-top: 4px; color: var(--muted); font: 8px var(--mono); letter-spacing: .12em; }
 .top-actions { display: flex; align-items: center; gap: 15px; }
-.connection-status, .status-chip { color: var(--muted); font: 9px var(--mono); letter-spacing: .08em; }
-.connection-status[data-state="live"] { color: #54d89a; }
-.connection-status[data-state="error"] { color: var(--gold); }
+.status-chip { color: var(--muted); font: 9px var(--mono); letter-spacing: .08em; }
 .balance-summary { display: flex; gap: 14px; }
 .balance-summary small, .account-grid small { margin-bottom: 4px; color: var(--muted); font: 8px var(--mono); }
 .balance-summary strong { font: 11px var(--mono); }
@@ -161,7 +159,6 @@ h2 { margin: 0; font-size: 17px; }
 @media (max-width: 720px) {
   .topbar { align-items: flex-start; }
   .top-actions { flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
-  .connection-status { width: 100%; text-align: right; }
   .balance-summary { order: 1; }
   .top-actions .button { order: 2; }
   .intro { align-items: flex-start; flex-direction: column; }
@@ -214,10 +211,6 @@ body { background: #090c10; }
 .brand strong i { color: var(--cyan); font-style: normal; }
 .brand small { font-size: 7px; letter-spacing: .16em; }
 .top-actions { gap: clamp(9px, 1.6vw, 22px); }
-.connection-status { display: flex; align-items: center; gap: 7px; color: var(--cyan); font-size: 8px; }
-.connection-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 9px #31d6a080; }
-.connection-status[data-state="error"] { color: var(--gold); }
-.connection-status[data-state="error"] i { background: var(--gold); box-shadow: none; }
 .server-clock { display: grid; gap: 3px; }
 .server-clock small, .balance-summary small { color: var(--muted); font: 7px var(--mono); letter-spacing: .08em; }
 .server-clock strong { font: 11px var(--mono); letter-spacing: .06em; }
@@ -365,7 +358,6 @@ body { background: #090c10; }
 @media (max-width: 1120px) {
   .app-layout { grid-template-columns: 165px minmax(0, 1fr) 280px; gap: 14px; }
   .top-actions { gap: 10px; }
-  .connection-status { font-size: 7px; }
   .brand small { max-width: 155px; }
 }
 @media (max-width: 900px) {
@@ -380,7 +372,6 @@ body { background: #090c10; }
   .topbar { flex-wrap: wrap; align-items: center; }
   .top-actions { width: 100%; justify-content: space-between; gap: 7px; flex-wrap: wrap; }
   .balance-summary { margin-left: auto; }
-  .connection-status { width: auto; text-align: left; }
   .server-clock { display: grid; gap: 1px; }
   .server-clock small { font-size: 6px; }
   .server-clock strong { font-size: 9px; }
@@ -516,3 +507,119 @@ body { background: #090c10; }
   .hub-status-row { gap: 8px 12px; font-size: 7px; }
   .round-details-note { font-size: 7px; text-align: right; }
 }
+
+.aviator-play-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 290px);
+  align-items: stretch;
+  gap: 12px;
+}
+.aviator-play-layout .flight-stage { min-width: 0; height: clamp(240px, 28vw, 340px); }
+.aviator-wager-form {
+  align-content: start;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #0c1116;
+}
+.aviator-wager-form .selection-summary { border-left-color: #fa3c47; background: #fa3c470d; }
+.aviator-wager-form .slip-odds-row strong,
+.aviator-wager-form .potential-return strong { color: #ff6268; }
+.aviator-wager-form .stake-entry:focus-within { border-color: #fa3c47; }
+.aviator-wager-form .stake-chips button:hover { border-color: #fa3c47; color: #ff7379; }
+.aviator-wager-form .button-primary { background: #fa3c47; color: #fff; }
+.flight-path {
+  stroke: #fa3c47;
+  filter: drop-shadow(0 0 7px #fa3c47aa);
+}
+.flight-point { fill: #fff; stroke: #fa3c47; filter: drop-shadow(0 0 9px #fa3c47cc); }
+.flight-plane path {
+  fill: #f32938;
+  stroke: #ff9a9e;
+  stroke-width: 1.5;
+  filter: drop-shadow(0 0 7px #fa3c47cc);
+}
+.crash-history {
+  margin-top: 12px;
+  padding: 10px 0;
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.crash-history-heading { display: flex; justify-content: space-between; gap: 8px; }
+.crash-history-heading strong { color: var(--text); font: 8px var(--mono); letter-spacing: .1em; }
+.crash-history-heading small { color: var(--muted); font: 7px var(--mono); }
+.recent-crashes { min-height: 24px; }
+.recent-crashes .crash-badge { padding: 5px 7px; border-radius: 3px; font: 8px var(--mono); }
+.recent-crashes .crash-low { border-color: #f04e59; background: #f04e5918; color: #ff717a; }
+.recent-crashes .crash-high { border-color: #32c98d; background: #32c98d18; color: #63e3ab; }
+.recent-crashes .crash-history-empty { padding: 0; border: 0; color: var(--muted); font: 8px var(--mono); }
+
+@media (max-width: 900px) {
+  .aviator-play-layout { grid-template-columns: minmax(0, 1fr) minmax(220px, 260px); }
+}
+@media (max-width: 680px) {
+  .aviator-play-layout { grid-template-columns: minmax(0, 1fr); }
+  .aviator-play-layout .flight-stage { height: 245px; }
+  .crash-history-heading { flex-wrap: wrap; }
+}
+
+.module-history, .kyc-section {
+  margin-top: 18px;
+  padding-top: 15px;
+  display: grid;
+  gap: 9px;
+  border-top: 1px solid var(--line);
+}
+.module-history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.module-history-heading h3 { margin: 0; font-size: 12px; }
+.module-bet-history { display: grid; gap: 8px; }
+.module-wager-card {
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0c1116;
+}
+.module-wager-top, .module-wager-stats, .module-wager-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.module-wager-top, .module-wager-card small { color: var(--muted); font: 8px var(--mono); }
+.module-wager-detail { display: grid; gap: 4px; }
+.module-wager-detail strong, .module-wager-card > strong { font-size: 10px; }
+.module-wager-detail span, .module-wager-stats { color: #cbd2d7; font-size: 9px; }
+.module-wager-actions input { min-width: 160px; flex: 1; }
+.account-form { display: grid; gap: 8px; }
+.account-form label { margin: 2px 0 -3px; color: var(--muted); font-size: 9px; }
+.account-form > input, .account-form > select, .module-wager-actions input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  outline: none;
+  background: var(--panel-strong);
+  color: var(--text);
+  font: 10px var(--mono);
+}
+.account-form > input:focus, .account-form > select:focus, .module-wager-actions input:focus {
+  border-color: var(--cyan);
+}
+.account-form > input[readonly] { color: var(--muted); }
+.account-form > input[type="file"] { padding: 8px; }
+.account-form .button { min-height: 38px; }
+.kyc-section .small-note { line-height: 1.6; }
+.kyc-section .inline-message { font-size: 9px; }
+.account-panel .account-grid { margin-top: 18px; }

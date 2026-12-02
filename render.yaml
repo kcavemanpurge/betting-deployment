@@ -2,7 +2,7 @@ services:
   - type: web
     name: sovereign-bet-api
     runtime: node
-    plan: free
+    plan: starter
     buildCommand: npm ci && npm run build
     startCommand: node dist/migrate.js && npm start
     healthCheckPath: /api/health
@@ -12,6 +12,8 @@ services:
       - key: FIREBASE_PROJECT_ID
         value: gen-lang-client-0423539302
       - key: DATABASE_URL
+        sync: false
+      - key: KYC_ENCRYPTION_KEY
         sync: false
       - key: ODDS_API_KEY
         sync: false

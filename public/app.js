@@ -10,15 +10,22 @@ let currentRound = null;
 let activeAviatorWager = null;
 let selectedMarket = null;
 let selectedVfsMarket = null;
+let serviceOnline = false;
 let polling = false;
 let previewMode = true;
 let availableBalance = 0;
 let withdrawableBalance = 0;
-let wagerHistory = [];
+const wagerHistory = { AVIATOR: [], FOOTBALL: [], VFS: [] };
 let ledgerEntries = [];
+let kycStatus = 'NOT_SUBMITTED';
+let accountProfile = null;
+let accountLoadedUid = null;
+let accountSignupRequested = false;
 let marketEvents = [];
 let activeView = 'arena';
 let sportCatalog = [];
+let selectedSlipType = 'none';
+let preAviatorSlipType = 'none';
 let virtualFootballState = { leagues: [], matches: [], rounds: [] };
 let selectedVirtualLeague = 'EPL';
 let virtualFootballRequesting = false;
@@ -32,10 +39,12 @@ let audioEnabled = false;
 let fxContext = null;
 
 const elements = {
-  connectionStatus: byId('connection-status'),
   accountMessage: byId('account-message'),
+  headerPromoSummary: byId('header-promo-summary'),
   headerPromo: byId('header-promo'),
   headerPromoLabel: byId('header-promo-label'),
+  navPromo: byId('nav-promo'),
+  hubGrant: byId('hub-grant'),
   headerWithdrawable: byId('header-withdrawable'),
   accountPromo: byId('account-promo'),
   accountWithdrawable: byId('account-withdrawable'),
@@ -46,6 +55,8 @@ const elements = {
   flightMessage: byId('flight-message'),
   flightPath: byId('flight-path'),
   flightPoint: byId('flight-point'),
+  flightPlane: byId('flight-plane'),
+  recentCrashes: byId('recent-crashes'),
   roundId: byId('round-id'),
   bettingWindow: byId('betting-window'),
   aviatorForm: byId('aviator-form'),
@@ -95,18 +106,33 @@ const elements = {
   slipMode: byId('slip-mode'),
   slipSelectionCount: byId('slip-selection-count'),
   slipEmpty: byId('slip-empty'),
-  singleSlip: byId('single-slip'),
-  betsSlip: byId('bets-slip'),
-  railHistory: byId('rail-history'),
-  profileHistory: byId('profile-history'),
+  aviatorBetHistory: byId('aviator-bet-history'),
+  sportsBetHistory: byId('sports-bet-history'),
+  vfsBetHistory: byId('vfs-bet-history'),
   ledgerHistory: byId('ledger-history'),
   withdrawalForm: byId('withdrawal-form'),
   withdrawalAddress: byId('withdrawal-address'),
   withdrawalAmount: byId('withdrawal-amount'),
   withdrawalSubmit: byId('withdrawal-submit'),
   withdrawalMessage: byId('withdrawal-message'),
-  openBetCount: byId('open-bet-count'),
   profileStatus: byId('profile-status'),
+  profileForm: byId('account-profile-form'),
+  profileFirstName: byId('profile-first-name'),
+  profileLastName: byId('profile-last-name'),
+  profileEmail: byId('profile-email'),
+  profileCountry: byId('profile-country'),
+  profileSave: byId('profile-save'),
+  profileSaveStatus: byId('profile-save-status'),
+  kycForm: byId('kyc-form'),
+  kycCountry: byId('kyc-country'),
+  kycDocumentType: byId('kyc-document-type'),
+  kycDocument: byId('kyc-document'),
+  kycSubmit: byId('kyc-submit'),
+  kycStatus: byId('kyc-status'),
+  kycMessage: byId('kyc-message'),
+  kycAdminTools: byId('kyc-admin-tools'),
+  kycAdminQueue: byId('kyc-admin-queue'),
+  refreshKycQueue: byId('refresh-kyc-queue'),
   serverClock: byId('server-clock'),
   railClock: byId('rail-clock'),
   audioToggle: byId('audio-toggle'),
@@ -120,6 +146,8 @@ const elements = {
   vfsScoresMode: byId('vfs-scores-mode'),
   vfsFastMode: byId('vfs-fast-mode'),
   leagueCatalog: byId('league-catalog'),
+  leagueSource: byId('league-source'),
+  toggleLeagueTable: byId('toggle-league-table'),
   leagueSourceEmpty: byId('league-source-empty'),
   practiceStatus: byId('practice-status'),
   practiceMatch: byId('practice-match'),
@@ -131,7 +159,8 @@ const elements = {
   practiceBall: byId('practice-ball'),
   practicePitch: byId('practice-pitch'),
   signIn: byId('sign-in'),
-  signOut: byId('sign-out')
+  signOut: byId('sign-out'),
+  createAccount: byId('create-account')
 };
 
 const practicePlayers = [...document.querySelectorAll('.practice-player')];
@@ -231,10 +260,34 @@ function paintFlightPath(progress, visible) {
   const y = 365 - Math.pow(bounded, 1.55) * 300;
   const controlX = Math.max(100, x * 0.62);
   const controlY = Math.max(y + 8, 350 - bounded * 180);
-  elements.flightPath.setAttribute('d', `M 20 380 C ${controlX} 380 ${controlX} ${controlY} ${x} ${y}`);
+  elements.flightPath.setAttribute(
+    'd',
+    visible ? `M 20 380 C ${controlX} 380 ${controlX} ${controlY} ${x} ${y}` : ''
+  );
   elements.flightPoint.setAttribute('cx', String(x));
   elements.flightPoint.setAttribute('cy', String(y));
   elements.flightPoint.setAttribute('r', visible ? '7' : '0');
+  elements.flightPlane.setAttribute(
+    'transform',
+    visible ? `translate(${x - 24} ${y}) rotate(-15)` : 'translate(-100 -100)'
+  );
+}
+
+function renderCrashHistory(crashes) {
+  const history = Array.isArray(crashes) ? crashes.slice(0, 10) : [];
+  elements.recentCrashes.replaceChildren();
+  if (!history.length) {
+    elements.recentCrashes.append(node('span', 'crash-history-empty', 'No completed flights yet.'));
+    return;
+  }
+  for (const crash of history) {
+    const multiplier = formatMultiplier(crash.multiplier);
+    const isHigh = Number(crash.multiplier) >= 2;
+    const badge = node('span', `crash-badge ${isHigh ? 'crash-high' : 'crash-low'}`, multiplier);
+    badge.title = `Crashed ${formatWhen(crash.crashed_at)}`;
+    badge.setAttribute('aria-label', `Crash point ${multiplier}, ${formatWhen(crash.crashed_at)}`);
+    elements.recentCrashes.append(badge);
+  }
 }
 
 function renderFlightPreview(timestamp) {
@@ -265,19 +318,46 @@ function renderFlightUnavailable() {
   elements.multiplierLabel.textContent = 'CURRENT MULTIPLIER';
   elements.currentMultiplier.textContent = '—';
   elements.flightMessage.textContent = 'Waiting for live flight data.';
-  elements.flightPath.setAttribute('d', '');
-  elements.flightPoint.setAttribute('r', '0');
+  paintFlightPath(0, false);
 }
 
-function marketLabel(selection) {
-  return ({ HOME: 'HOME', DRAW: 'DRAW', AWAY: 'AWAY' })[selection] ?? selection;
+function marketLabel(selection, marketKey, line, teamKey, homeTeam, awayTeam) {
+  const teamName = teamKey === 'HOME' ? homeTeam : teamKey === 'AWAY' ? awayTeam : '';
+  const formattedLine = line === null || line === undefined ? '' : String(Number(line));
+  if (marketKey === 'TOTALS') return `${selection} ${formattedLine}`;
+  if (marketKey === 'TEAM_TOTALS') return `${teamName} ${selection} ${formattedLine}`;
+  if (marketKey === 'SPREADS') {
+    const handicap = line === null || line === undefined
+      ? ''
+      : `${Number(line) > 0 ? '+' : ''}${formattedLine}`;
+    return `${teamName} ${handicap}`.trim();
+  }
+  if (marketKey === 'BOTH_TEAMS_SCORE') return `Both teams score · ${selection}`;
+  if (marketKey === 'DOUBLE_CHANCE') {
+    return ({
+      HOME_DRAW: `${homeTeam} or Draw`,
+      HOME_AWAY: `${homeTeam} or ${awayTeam}`,
+      DRAW_AWAY: `Draw or ${awayTeam}`
+    })[selection] ?? selection;
+  }
+  if (marketKey === 'DRAW_NO_BET') {
+    return `${teamName || selection} · Draw no bet`;
+  }
+  return ({ HOME: homeTeam || 'HOME', DRAW: 'DRAW', AWAY: awayTeam || 'AWAY' })[selection] ?? selection;
 }
 
 function selectMarket(market, event) {
   selectedVfsMarket = null;
   selectedMarket = {
     marketId: market.market_id,
-    label: `${event.home_team} vs ${event.away_team} · ${marketLabel(market.selection_key ?? market.selection)}`,
+    label: `${event.home_team} vs ${event.away_team} · ${market.label ?? marketLabel(
+      market.selection_key ?? market.selection,
+      market.market_key,
+      market.line,
+      market.team_key,
+      event.home_team,
+      event.away_team
+    )}`,
     odds: market.odds
   };
   elements.selectedMarket.innerHTML = '';
@@ -298,15 +378,16 @@ function selectMarket(market, event) {
 }
 
 function selectSlipType(type) {
+  selectedSlipType = type;
   elements.footballForm.hidden = type !== 'football';
-  elements.aviatorForm.hidden = type !== 'aviator';
+  elements.aviatorForm.hidden = type !== 'aviator' || activeView !== 'aviator';
   elements.vfsForm.hidden = type !== 'vfs';
   elements.slipEmpty.hidden = type !== 'none';
   elements.slipMode.textContent = type === 'football'
     ? 'SINGLE · FOOTBALL'
     : type === 'aviator' ? `SINGLE · AVIATOR · ${aviatorCashoutMode.toUpperCase()}`
       : type === 'vfs' ? 'SINGLE · VIRTUAL FOOTBALL'
-        : 'SELECT A MARKET OR GAME';
+      : 'SELECT A MARKET OR MATCH';
   elements.slipSelectionCount.textContent = type === 'none' ? '0' : '1';
 }
 
@@ -341,7 +422,14 @@ function renderEventCard(event, target) {
   const markets = Array.isArray(event.market_odds) ? event.market_odds : [];
   for (const market of markets) {
     const option = node('button', 'market-option',
-      `${marketLabel(market.selection_key)} · ${market.odds}x`);
+      `${market.label ?? marketLabel(
+        market.selection_key,
+        market.market_key,
+        market.line,
+        market.team_key,
+        event.home_team,
+        event.away_team
+      )} · ${formatMultiplier(market.odds)}`);
     option.type = 'button';
     option.disabled = market.status !== undefined && market.status !== 'OPEN' || !authToken;
     option.setAttribute('aria-pressed', String(selectedMarket?.marketId === market.market_id));
@@ -468,7 +556,6 @@ function renderLeagueCatalog(leagues) {
 }
 
 function updateVirtualFootballAction() {
-  const serviceOnline = elements.connectionStatus.dataset.state === 'live';
   const isOpenRound = activeVfsRound?.status === 'BETTING' &&
     Date.parse(activeVfsRound.betting_closes_at) > Date.now() + serverClockOffset;
   elements.vfsSubmit.disabled = !serviceOnline || !authToken || virtualFootballRequesting ||
@@ -484,21 +571,24 @@ function countdownText(value) {
   return `${minutes}:${seconds}`;
 }
 
-function selectVfsMarket(round, selection) {
+function selectVfsMarket(round, market) {
   if (!authToken) {
     showMessage(elements.vfsWagerMessage, 'Sign in with a verified account to select a VFS outcome.', 'error');
     return;
   }
-  const odds = {
-    HOME: round.home_odds,
-    DRAW: round.draw_odds,
-    AWAY: round.away_odds
-  }[selection];
   selectedVfsMarket = {
     roundId: round.round_id,
-    selection,
-    odds,
-    label: `${round.home_team} vs ${round.away_team} · ${marketLabel(selection)}`
+    marketId: market.market_id,
+    selection: market.selection_key,
+    odds: market.odds,
+    label: `${round.home_team} vs ${round.away_team} · ${market.label ?? marketLabel(
+      market.selection_key,
+      market.market_key,
+      market.line,
+      market.team_key,
+      round.home_team,
+      round.away_team
+    )}`
   };
   selectedMarket = null;
   elements.vfsSelectedMarket.replaceChildren(node('strong', '', selectedVfsMarket.label));
@@ -534,25 +624,29 @@ function renderVfsRoundCard(round) {
   card.append(topline, teams);
   if (status === 'BETTING') {
     const options = node('div', 'market-options vfs-market-options');
-    for (const [selection, label, odds] of [
-      ['HOME', 'HOME', round.home_odds],
-      ['DRAW', 'DRAW', round.draw_odds],
-      ['AWAY', 'AWAY', round.away_odds]
-    ]) {
+    const markets = Array.isArray(round.markets) ? round.markets : [];
+    for (const market of markets) {
       const option = node('button', 'market-option',
-        `${label} · ${formatMultiplier(odds)}`);
+        `${market.label ?? marketLabel(
+          market.selection_key,
+          market.market_key,
+          market.line,
+          market.team_key,
+          round.home_team,
+          round.away_team
+        )} · ${formatMultiplier(market.odds)}`);
       option.type = 'button';
-      option.disabled = !authToken || !bettingOpen;
+      option.disabled = !authToken || !bettingOpen || market.status !== 'OPEN';
       option.setAttribute('aria-pressed', String(
         selectedVfsMarket?.roundId === round.round_id &&
-        selectedVfsMarket?.selection === selection
+        selectedVfsMarket?.marketId === market.market_id
       ));
       if (!authToken) option.title = 'Sign in with a verified account to select a VFS outcome.';
       else if (!bettingOpen) option.title = 'The betting window has closed.';
-      option.addEventListener('click', () => selectVfsMarket(round, selection));
+      option.addEventListener('click', () => selectVfsMarket(round, market));
       options.append(option);
     }
-    card.append(options);
+    if (markets.length) card.append(options);
   } else if (status === 'SETTLED') {
     card.append(node('p', 'vfs-result-line',
       `RESULT: ${marketLabel(round.result_selection)} · wagers settled by server`));
@@ -701,11 +795,15 @@ function renderPracticeMatch(timestamp) {
 function renderBalances(account) {
   const promo = money(account?.promo_balance);
   const withdrawable = money(account?.withdrawable_balance);
+  const hasVerifiedAccount = Boolean(authToken);
   availableBalance = account
     ? Number(account.promo_balance ?? 0) + Number(account.withdrawable_balance ?? 0)
     : 0;
   withdrawableBalance = account ? Number(account.withdrawable_balance ?? 0) : 0;
-  elements.headerPromo.textContent = account ? promo : '$1,000.00';
+  elements.headerPromoSummary.hidden = hasVerifiedAccount;
+  elements.navPromo.hidden = hasVerifiedAccount;
+  elements.hubGrant.hidden = hasVerifiedAccount;
+  elements.headerPromo.textContent = hasVerifiedAccount ? promo : '$1,000.00';
   elements.headerPromoLabel.textContent = account ? 'PROMO BALANCE' : 'PREVIEW GRANT';
   elements.headerWithdrawable.textContent = account ? money(availableBalance.toFixed(4)) : 'SIGN IN';
   elements.accountPromo.textContent = promo;
@@ -728,12 +826,16 @@ function wagerTitle(wager) {
 }
 
 function isCashoutAvailable(wager) {
-  return wager.wager_type === 'AVIATOR' && wager.status === 'OPEN' &&
-    currentRound?.status === 'RUNNING' && !wager.auto_cashout;
+  if (wager.wager_type === 'AVIATOR') {
+    return wager.status === 'OPEN' && currentRound?.status === 'RUNNING' && !wager.auto_cashout;
+  }
+  return wager.wager_type === 'FOOTBALL' && wager.status === 'OPEN' &&
+    Number(wager.cashout_offer) > 0;
 }
 
 function createCashoutButton(wager) {
-  const button = node('button', 'cashout-button', 'Cash out');
+  const amount = wager.wager_type === 'FOOTBALL' ? ` · ${money(wager.cashout_offer)}` : '';
+  const button = node('button', 'cashout-button', `Cash out${amount}`);
   button.type = 'button';
   button.disabled = !authToken || !isCashoutAvailable(wager);
   button.setAttribute('aria-label', `Cash out wager ${wager.wager_id}`);
@@ -742,93 +844,80 @@ function createCashoutButton(wager) {
 }
 
 function renderWagerHistory() {
-  const openWagers = wagerHistory.filter((wager) => wager.status === 'OPEN');
-  elements.openBetCount.textContent = String(openWagers.length);
-  elements.profileHistory.replaceChildren();
-  elements.railHistory.replaceChildren();
-  if (!authToken) {
-    const row = node('tr');
-    const message = node('td', 'history-empty', 'Sign in to see your wager history.');
-    message.colSpan = 6;
-    row.append(message);
-    elements.profileHistory.append(row);
-    elements.railHistory.append(node('p', 'history-empty', 'Sign in to view your bets.'));
-    return;
-  }
-  if (!wagerHistory.length) {
-    const row = node('tr');
-    const message = node('td', 'history-empty', 'No wagers yet. Your placed tickets will appear here.');
-    message.colSpan = 6;
-    row.append(message);
-    elements.profileHistory.append(row);
-    elements.railHistory.append(node('p', 'history-empty', 'Your wager history will appear here.'));
-    return;
-  }
-
-  for (const wager of wagerHistory) {
+  for (const [type, target] of [
+    ['AVIATOR', elements.aviatorBetHistory],
+    ['FOOTBALL', elements.sportsBetHistory],
+    ['VFS', elements.vfsBetHistory]
+  ]) {
+    target.replaceChildren();
+    if (!authToken) {
+      target.append(node('p', 'history-empty', 'Sign in to see your wagers.'));
+      continue;
+    }
+    const wagers = wagerHistory[type];
+    if (!wagers.length) {
+      target.append(node('p', 'history-empty', 'No wagers yet. Placed tickets appear here.'));
+      continue;
+    }
+    for (const wager of wagers) {
     const title = wagerTitle(wager);
-    const selection = wager.wager_type === 'AVIATOR' ? 'Flight' : marketLabel(wager.selection_key);
+    const selection = wager.selection_label ?? marketLabel(wager.selection_key);
     const multiplier = wager.settled_multiplier ?? wager.auto_cashout ?? wager.odds;
     const status = String(wager.status ?? 'OPEN').replaceAll('_', ' ');
-    const quote = isCashoutAvailable(wager) ? Number(wager.stake) * Number(currentRound.multiplier) : null;
-
-    const row = node('tr');
-    const eventCell = node('td');
-    eventCell.append(node('strong', '', title));
-    eventCell.append(node('small', '', `${wager.wager_id.slice(0, 8)} · ${formatWhen(wager.placed_at)}`));
-    row.append(eventCell, node('td', '', selection), node('td', '', money(wager.stake)));
-    row.append(node('td', '', multiplier ? formatMultiplier(multiplier) : '—'));
-    row.append(node('td', '', wager.status === 'OPEN'
-      ? `OPEN · ${quote === null ? 'Awaiting settlement' : `Est. ${money(quote.toFixed(4))}`}`
-      : `${status} · ${money(wager.payout)}`));
-    const actionCell = node('td');
-    if (wager.wager_type === 'AVIATOR' && wager.status === 'OPEN') actionCell.append(createCashoutButton(wager));
-    else actionCell.append(node('span', 'history-empty', wager.status === 'OPEN' ? 'At settlement' : '—'));
-    row.append(actionCell);
-    elements.profileHistory.append(row);
-
-    const card = node('article', 'rail-bet-card');
-    const top = node('div', 'rail-bet-top');
+    const card = node('article', 'module-wager-card');
+    const top = node('div', 'module-wager-top');
     top.append(node('span', '', wager.wager_type), node('span', '', status));
-    card.append(top, node('strong', '', title));
-    const stats = node('div', 'rail-bet-stats');
-    const stakeStat = node('span');
-    stakeStat.append(document.createTextNode('STAKE '), node('strong', '', money(wager.stake)));
-    const returnStat = node('span');
-    returnStat.append(document.createTextNode('RETURN '), node('strong', '',
-      wager.status === 'OPEN' && quote !== null
-        ? `~${money(quote.toFixed(4))}`
-        : wager.status === 'OPEN' ? 'PENDING' : money(wager.payout)));
-    stats.append(stakeStat, returnStat);
-    card.append(stats);
-    const actions = node('div', 'rail-bet-actions');
-    actions.append(node('small', '', `${selection} · ${formatMultiplier(multiplier)}`));
-    if (wager.wager_type === 'AVIATOR' && wager.status === 'OPEN') actions.append(createCashoutButton(wager));
-    card.append(actions);
-    elements.railHistory.append(card);
+    const detail = node('div', 'module-wager-detail');
+    detail.append(node('strong', '', title));
+    detail.append(node('span', '', selection));
+    detail.append(node('small', '', `${wager.wager_id.slice(0, 8)} · ${formatWhen(wager.placed_at)}`));
+    const stats = node('div', 'module-wager-stats');
+    stats.append(node('span', '', `STAKE ${money(wager.stake)}`));
+    stats.append(node('span', '', wager.status === 'OPEN'
+      ? `ODDS ${multiplier ? formatMultiplier(multiplier) : 'PENDING'}`
+      : `RETURN ${money(wager.payout)}`));
+    card.append(top, detail, stats);
+    if (isCashoutAvailable(wager)) {
+      const actions = node('div', 'module-wager-actions');
+      actions.append(createCashoutButton(wager));
+      card.append(actions);
+    }
+    target.append(card);
+    }
   }
 }
 
-async function refreshWagerHistory() {
+async function refreshWagerHistory(type) {
+  const target = {
+    AVIATOR: elements.aviatorBetHistory,
+    FOOTBALL: elements.sportsBetHistory,
+    VFS: elements.vfsBetHistory
+  }[type];
   if (!authToken) {
-    wagerHistory = [];
+    wagerHistory[type] = [];
     renderWagerHistory();
     return;
   }
   try {
-    const payload = await request('/api/wagers/me');
-    wagerHistory = Array.isArray(payload.wagers) ? payload.wagers : [];
+    const payload = await request(`/api/wagers/me?type=${encodeURIComponent(type)}`);
+    wagerHistory[type] = Array.isArray(payload.wagers) ? payload.wagers : [];
     renderWagerHistory();
   } catch (error) {
     console.error('[CLIENT] Wager history refresh failed.', error);
-    elements.profileHistory.replaceChildren();
-    const row = node('tr');
-    const message = node('td', 'history-empty', 'Wager history could not be loaded. Please refresh.');
-    message.colSpan = 6;
-    row.append(message);
-    elements.profileHistory.append(row);
-    elements.railHistory.replaceChildren(node('p', 'history-empty', 'Wager history could not be loaded.'));
+    target.replaceChildren(node('p', 'history-empty', 'Wager history could not be loaded. Please refresh.'));
   }
+}
+
+function activeHistoryType() {
+  if (activeView === 'aviator') return 'AVIATOR';
+  if (activeView === 'vfs') return 'VFS';
+  if (['markets', 'sports', 'live'].includes(activeView)) return 'FOOTBALL';
+  return null;
+}
+
+function refreshVisibleWagerHistory() {
+  const type = activeHistoryType();
+  if (type) void refreshWagerHistory(type);
 }
 
 function signedMoney(value) {
@@ -895,6 +984,154 @@ async function refreshLedger() {
   }
 }
 
+async function refreshAccountProfile(force = false) {
+  const uid = auth?.currentUser?.uid ?? null;
+  if (!authToken || !uid) {
+    accountLoadedUid = null;
+    accountProfile = null;
+    kycStatus = 'NOT_SUBMITTED';
+    elements.profileEmail.value = '';
+    elements.profileSaveStatus.textContent = 'Sign in to create your account.';
+    elements.kycStatus.textContent = 'NOT SUBMITTED';
+    elements.kycAdminTools.hidden = true;
+    updateActionState();
+    return;
+  }
+  if (!force && accountLoadedUid === uid) return;
+  try {
+    const payload = await request('/api/account/me');
+    accountProfile = payload.profile ? { ...payload.profile, uid } : null;
+    accountLoadedUid = uid;
+    kycStatus = payload.kycStatus ?? 'NOT_SUBMITTED';
+    elements.profileFirstName.value = payload.profile?.firstName ?? '';
+    elements.profileLastName.value = payload.profile?.lastName ?? '';
+    elements.profileEmail.value = payload.profile?.email ?? auth.currentUser?.email ?? '';
+    elements.profileCountry.value = payload.profile?.countryCode ?? '';
+    elements.kycCountry.value = payload.kycCountryCode ?? payload.profile?.countryCode ?? '';
+    elements.profileSaveStatus.textContent = accountProfile
+      ? 'Profile saved.'
+      : 'Save your profile to continue.';
+    elements.kycStatus.textContent = String(kycStatus).replaceAll('_', ' ');
+    elements.kycMessage.textContent = kycStatus === 'APPROVED'
+      ? 'Identity verification approved. Withdrawals are enabled when funds are available.'
+      : kycStatus === 'PENDING'
+        ? 'Your ID is awaiting manual review. Withdrawals stay locked until approval.'
+        : payload.kycReviewNote
+          ? `Previous submission was rejected: ${payload.kycReviewNote}`
+          : accountProfile
+            ? 'Submit a government-issued ID for manual review before requesting withdrawals.'
+            : 'Save your profile before submitting identity verification.';
+    elements.kycAdminTools.hidden = !payload.isAdmin;
+    updateActionState();
+    if (payload.isAdmin) await loadKycQueue();
+  } catch (error) {
+    console.error('[CLIENT] Account profile refresh failed.', error);
+    elements.profileSaveStatus.textContent = 'Profile could not be loaded.';
+    showMessage(elements.accountMessage, error.message || 'Account profile could not be loaded.', 'error');
+  }
+}
+
+async function uploadKycDocument(file, countryCode, documentType) {
+  if (!authToken) throw new Error('Sign in before submitting identity verification.');
+  const response = await fetch(`${apiBaseUrl}/api/account/kyc/document`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${authToken}`,
+      'Content-Type': file.type,
+      'X-KYC-Country': countryCode,
+      'X-KYC-Document-Type': documentType
+    },
+    body: file,
+    cache: 'no-store'
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(typeof payload?.error === 'string'
+      ? payload.error
+      : 'Identity document could not be submitted.');
+  }
+  return payload;
+}
+
+async function downloadKycDocument(submissionId) {
+  const response = await fetch(`${apiBaseUrl}/api/admin/kyc/${encodeURIComponent(submissionId)}/document`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+    cache: 'no-store'
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(typeof payload?.error === 'string' ? payload.error : 'Identity document could not be downloaded.');
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = node('a');
+  link.href = url;
+  link.download = 'identity-document';
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function renderKycQueue(submissions) {
+  elements.kycAdminQueue.replaceChildren();
+  if (!submissions.length) {
+    elements.kycAdminQueue.append(node('p', 'history-empty', 'No identity submissions are awaiting review.'));
+    return;
+  }
+  for (const submission of submissions) {
+    const card = node('article', 'module-wager-card');
+    const title = `${submission.firstName ?? ''} ${submission.lastName ?? ''}`.trim() || 'Account holder';
+    card.append(node('strong', '', title));
+    card.append(node('small', '', `${submission.email ?? 'No email'} · ${submission.countryCode} · ${submission.documentType} · ${formatWhen(submission.submittedAt)}`));
+    card.append(node('small', '', `Document SHA-256: ${submission.documentSha256}`));
+    const actions = node('div', 'module-wager-actions');
+    const download = node('button', 'button button-outline', 'Download ID');
+    download.type = 'button';
+    download.addEventListener('click', async () => {
+      try {
+        await downloadKycDocument(submission.submissionId);
+      } catch (error) {
+        showMessage(elements.accountMessage, error.message || 'Identity document could not be downloaded.', 'error');
+      }
+    });
+    const note = node('input');
+    note.type = 'text';
+    note.maxLength = 500;
+    note.placeholder = 'Optional review note';
+    const approve = node('button', 'button button-primary', 'Approve');
+    approve.type = 'button';
+    const reject = node('button', 'button button-outline', 'Reject');
+    reject.type = 'button';
+    for (const [button, status] of [[approve, 'APPROVED'], [reject, 'REJECTED']]) {
+      button.addEventListener('click', async () => {
+        try {
+          await request(`/api/admin/kyc/${encodeURIComponent(submission.submissionId)}/review`, {
+            method: 'POST',
+            body: { status, reviewNote: note.value.trim() || undefined }
+          });
+          await Promise.all([loadKycQueue(), refreshAccountProfile(true)]);
+        } catch (error) {
+          showMessage(elements.accountMessage, error.message || 'Identity review could not be saved.', 'error');
+        }
+      });
+    }
+    actions.append(download, note, approve, reject);
+    card.append(actions);
+    elements.kycAdminQueue.append(card);
+  }
+}
+
+async function loadKycQueue() {
+  if (!authToken || elements.kycAdminTools.hidden) return;
+  try {
+    const payload = await request('/api/admin/kyc/pending');
+    renderKycQueue(Array.isArray(payload.submissions) ? payload.submissions : []);
+  } catch (error) {
+    console.error('[CLIENT] KYC review queue failed.', error);
+    elements.kycAdminQueue.replaceChildren(
+      node('p', 'history-empty', error.message || 'Review queue could not be loaded.')
+    );
+  }
+}
+
 function updatePotentialReturns() {
   const footballStake = Number(elements.footballStake.value);
   const footballOdds = Number(selectedMarket?.odds);
@@ -935,7 +1172,13 @@ function setActiveView(view, selectedLink = null) {
     const memberships = section.dataset.viewMembership.split(/\s+/);
     section.hidden = !memberships.includes(activeView);
   }
-  elements.rightRail.hidden = !['markets', 'sports', 'live', 'vfs', 'aviator'].includes(activeView);
+  elements.rightRail.hidden = !['markets', 'sports', 'live', 'vfs'].includes(activeView);
+  if (activeView === 'aviator') {
+    if (selectedSlipType !== 'aviator') preAviatorSlipType = selectedSlipType;
+    selectSlipType('aviator');
+  } else if (selectedSlipType === 'aviator') {
+    selectSlipType(preAviatorSlipType);
+  }
   for (const link of document.querySelectorAll('.nav-link')) {
     const isSelected = selectedLink
       ? link === selectedLink
@@ -946,6 +1189,8 @@ function setActiveView(view, selectedLink = null) {
   }
   if (['markets', 'sports', 'live'].includes(activeView)) renderEventViews();
   if (activeView === 'vfs') void refreshVirtualFootballState();
+  if (activeView === 'account') void refreshAccountProfile(true);
+  else refreshVisibleWagerHistory();
 }
 
 function playWagerFx() {
@@ -965,11 +1210,16 @@ function playWagerFx() {
 async function cashoutWager(wager) {
   if (!authToken || !isCashoutAvailable(wager)) return;
   try {
-    const result = await request('/api/cashout/aviator', {
+    const result = await request(
+      wager.wager_type === 'FOOTBALL' ? '/api/cashout/football' : '/api/cashout/aviator',
+      {
       method: 'POST',
       body: { wagerId: wager.wager_id }
-    });
-    const message = `Cashed out at ${formatMultiplier(result.multiplier)}.`;
+      }
+    );
+    const message = wager.wager_type === 'FOOTBALL'
+      ? `Sports wager cashed out for ${money(result.payout)}.`
+      : `Cashed out at ${formatMultiplier(result.multiplier)}.`;
     showMessage(elements.aviatorMessage, message, 'success');
     showMessage(elements.accountMessage, message, 'success');
     playWagerFx();
@@ -986,13 +1236,13 @@ function renderState(payload) {
   sportCatalog = Array.isArray(payload.sport_catalog) ? payload.sport_catalog : [];
   renderEventViews();
   renderFlight(payload.aviator_round);
+  renderCrashHistory(payload.aviator_crash_history);
   activeAviatorWager = Array.isArray(payload.aviator_wagers)
     ? payload.aviator_wagers.find((wager) => wager.status === 'OPEN') ?? null
     : null;
   renderBalances(payload.account);
   if (Number.isFinite(payload.server_epoch_ms)) serverClockOffset = payload.server_epoch_ms - Date.now();
-  elements.connectionStatus.innerHTML = '<i></i>FEED ONLINE';
-  elements.connectionStatus.dataset.state = 'live';
+  serviceOnline = true;
   elements.marketAccessMessage.hidden = Boolean(authToken);
   elements.profileStatus.textContent = auth?.currentUser?.email ?? (authToken ? 'Verified account' : 'Guest');
   if (authToken && payload.account) {
@@ -1007,7 +1257,6 @@ function renderState(payload) {
 
 function updateActionState() {
   const signedIn = Boolean(authToken);
-  const serviceOnline = elements.connectionStatus.dataset.state === 'live';
   elements.footballSubmit.disabled = !serviceOnline || !signedIn || !selectedMarket ||
     Number(elements.footballStake.value) <= 0;
   const roundStatus = currentRound?.status;
@@ -1016,7 +1265,11 @@ function updateActionState() {
     (aviatorCashoutMode === 'auto' && Number(elements.autoCashout.value) < 1);
   elements.aviatorCashout.disabled = !serviceOnline || !signedIn || roundStatus !== 'RUNNING' ||
     !activeAviatorWager || Boolean(activeAviatorWager.auto_cashout_x10000);
-  elements.withdrawalSubmit.disabled = !serviceOnline || !signedIn || withdrawableBalance < 100;
+  elements.withdrawalSubmit.disabled = !serviceOnline || !signedIn ||
+    kycStatus !== 'APPROVED' || withdrawableBalance < 100;
+  elements.profileSave.disabled = !serviceOnline || !signedIn;
+  elements.kycSubmit.disabled = !serviceOnline || !signedIn ||
+    !accountProfile || !['NOT_SUBMITTED', 'REJECTED'].includes(kycStatus);
   updateVirtualFootballAction();
   updatePotentialReturns();
 }
@@ -1026,11 +1279,11 @@ async function refreshState() {
   polling = true;
   try {
     renderState(await request('/api/state'));
-    await Promise.all([refreshWagerHistory(), refreshLedger()]);
+    await Promise.all([refreshAccountProfile(), refreshLedger()]);
+    refreshVisibleWagerHistory();
   } catch (error) {
     console.error('[CLIENT] State refresh failed.', error);
-    elements.connectionStatus.textContent = 'SERVICE UNAVAILABLE';
-    elements.connectionStatus.dataset.state = 'error';
+    serviceOnline = false;
     elements.marketAccessMessage.hidden = false;
     elements.marketAccessMessage.textContent = 'LIVE SERVICE UNAVAILABLE · Wagering is locked until the server reconnects.';
     showMessage(elements.accountMessage, 'Live data is temporarily unavailable.');
@@ -1106,7 +1359,7 @@ elements.vfsForm.addEventListener('submit', async (event) => {
       method: 'POST',
       body: {
         roundId: selectedVfsMarket.roundId,
-        selection: selectedVfsMarket.selection,
+        marketId: selectedVfsMarket.marketId,
         stake: elements.vfsStake.value
       },
       idempotencyKey: setIdempotencyKey()
@@ -1156,24 +1409,15 @@ elements.aviatorCashout.addEventListener('click', async () => {
 });
 
 byId('refresh-state').addEventListener('click', refreshState);
-byId('refresh-bets').addEventListener('click', refreshWagerHistory);
 byId('refresh-ledger').addEventListener('click', refreshLedger);
-byId('slip-tab-single').addEventListener('click', () => {
-  elements.singleSlip.hidden = false;
-  elements.betsSlip.hidden = true;
-  byId('slip-tab-single').classList.add('active');
-  byId('slip-tab-bets').classList.remove('active');
-  byId('slip-tab-single').setAttribute('aria-selected', 'true');
-  byId('slip-tab-bets').setAttribute('aria-selected', 'false');
+document.querySelectorAll('[data-refresh-history]').forEach((button) => {
+  button.addEventListener('click', () => void refreshWagerHistory(button.dataset.refreshHistory));
 });
-byId('slip-tab-bets').addEventListener('click', () => {
-  elements.singleSlip.hidden = true;
-  elements.betsSlip.hidden = false;
-  byId('slip-tab-single').classList.remove('active');
-  byId('slip-tab-bets').classList.add('active');
-  byId('slip-tab-single').setAttribute('aria-selected', 'false');
-  byId('slip-tab-bets').setAttribute('aria-selected', 'true');
-  void refreshWagerHistory();
+elements.toggleLeagueTable.addEventListener('click', () => {
+  const isExpanded = elements.toggleLeagueTable.getAttribute('aria-expanded') === 'true';
+  elements.toggleLeagueTable.setAttribute('aria-expanded', String(!isExpanded));
+  elements.leagueSource.hidden = isExpanded;
+  elements.toggleLeagueTable.textContent = isExpanded ? 'View league table' : 'Hide league table';
 });
 elements.aviatorManual.addEventListener('click', () => {
   aviatorCashoutMode = 'manual';
@@ -1283,10 +1527,57 @@ elements.audioToggle.addEventListener('click', () => {
   elements.audioToggle.innerHTML = `♫ <span>SOUND ${audioEnabled ? 'ON' : 'OFF'}</span>`;
   elements.audioToggle.setAttribute('aria-label', `Turn sound effects ${audioEnabled ? 'off' : 'on'}`);
 });
+elements.profileForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!authToken) return;
+  try {
+    await request('/api/account/profile', {
+      method: 'PUT',
+      body: {
+        firstName: elements.profileFirstName.value.trim(),
+        lastName: elements.profileLastName.value.trim(),
+        countryCode: elements.profileCountry.value.trim().toUpperCase()
+      }
+    });
+    await refreshAccountProfile(true);
+    showMessage(elements.accountMessage, 'Account profile saved.', 'success');
+  } catch (error) {
+    showMessage(elements.accountMessage, error.message || 'Account profile could not be saved.', 'error');
+  }
+});
+elements.kycForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const file = elements.kycDocument.files?.[0];
+  if (!authToken || !accountProfile || !file) {
+    showMessage(elements.kycMessage, 'Sign in, save your profile, and choose an identity document.', 'error');
+    return;
+  }
+  if (file.size < 1 || file.size > 5 * 1024 * 1024 ||
+      !['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
+    showMessage(elements.kycMessage, 'Choose a JPEG, PNG, or PDF file no larger than 5 MB.', 'error');
+    return;
+  }
+  try {
+    await uploadKycDocument(
+      file,
+      elements.kycCountry.value.trim().toUpperCase(),
+      elements.kycDocumentType.value
+    );
+    elements.kycForm.reset();
+    await refreshAccountProfile(true);
+    showMessage(elements.kycMessage, 'Identity document submitted for manual review.', 'success');
+  } catch (error) {
+    showMessage(elements.kycMessage, error.message || 'Identity document could not be submitted.', 'error');
+  }
+});
 elements.withdrawalForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!authToken) {
     showMessage(elements.withdrawalMessage, 'Sign in with a verified account to request a withdrawal.', 'error');
+    return;
+  }
+  if (kycStatus !== 'APPROVED') {
+    showMessage(elements.withdrawalMessage, 'Identity verification must be manually approved before a withdrawal request.', 'error');
     return;
   }
   const amount = elements.withdrawalAmount.value.trim();
@@ -1317,6 +1608,7 @@ elements.vfsLeague.addEventListener('change', () => {
   selectedVirtualLeague = elements.vfsLeague.value;
   renderVirtualFootballState(virtualFootballState);
 });
+elements.refreshKycQueue.addEventListener('click', () => void loadKycQueue());
 document.querySelectorAll('.nav-link').forEach((link) => {
   link.addEventListener('click', (event) => {
     event.preventDefault();
@@ -1340,17 +1632,19 @@ document.querySelector('.brand').addEventListener('click', (event) => {
   window.history.replaceState(null, '', '#arena');
 });
 
-elements.signIn.addEventListener('click', async () => {
+async function startGoogleSignIn(isAccountCreation = false) {
   if (!auth) {
     showMessage(elements.accountMessage, 'Google sign-in is unavailable on this site.', 'error');
     return;
   }
+  accountSignupRequested = isAccountCreation;
   try {
     const { GoogleAuthProvider, signInWithPopup } = await import(
       'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js'
     );
     await signInWithPopup(auth, new GoogleAuthProvider());
   } catch (error) {
+    accountSignupRequested = false;
     console.error('[AUTH] Sign-in failed.', error);
     const code = error?.code;
     const message = code === 'auth/operation-not-allowed'
@@ -1362,7 +1656,10 @@ elements.signIn.addEventListener('click', async () => {
           : 'Could not sign in. Please try again.';
     showMessage(elements.accountMessage, message, 'error');
   }
-});
+}
+
+elements.signIn.addEventListener('click', () => void startGoogleSignIn());
+elements.createAccount.addEventListener('click', () => void startGoogleSignIn(true));
 
 elements.signOut.addEventListener('click', async () => {
   if (!auth) return;
@@ -1379,6 +1676,7 @@ async function initializeFirebaseAuth() {
   if (!firebaseConfig.apiKey || !firebaseConfig.projectId ||
       !firebaseConfig.authDomain || !firebaseConfig.appId) {
     elements.signIn.disabled = true;
+    elements.createAccount.disabled = true;
     showMessage(elements.accountMessage, 'Google sign-in is unavailable on this site.');
     return;
   }
@@ -1391,14 +1689,31 @@ async function initializeFirebaseAuth() {
     auth = authModule.getAuth(app);
     authModule.onAuthStateChanged(auth, async (user) => {
       elements.signIn.hidden = Boolean(user);
+      elements.createAccount.hidden = Boolean(user);
       elements.signOut.hidden = !user;
-      authToken = user ? await user.getIdToken() : null;
-      elements.profileStatus.textContent = user?.email ?? (user ? 'Verified account' : 'Guest');
+      const verifiedGoogleUser = Boolean(
+        user?.emailVerified && user.providerData.some((provider) => provider.providerId === 'google.com')
+      );
+      authToken = verifiedGoogleUser ? await user.getIdToken() : null;
+      elements.profileStatus.textContent = verifiedGoogleUser
+        ? user.email ?? 'Verified account'
+        : user ? 'Unverified sign-in' : 'Guest';
       if (!user) {
         selectedMarket = null;
         selectedVfsMarket = null;
-        wagerHistory = [];
+        wagerHistory.AVIATOR = [];
+        wagerHistory.FOOTBALL = [];
+        wagerHistory.VFS = [];
         ledgerEntries = [];
+        accountProfile = null;
+        accountLoadedUid = null;
+        kycStatus = 'NOT_SUBMITTED';
+        elements.profileFirstName.value = '';
+        elements.profileLastName.value = '';
+        elements.profileEmail.value = '';
+        elements.profileCountry.value = '';
+        elements.kycCountry.value = '';
+        elements.kycDocument.value = '';
         elements.footballStake.value = '';
         elements.vfsStake.value = '';
         elements.aviatorStake.value = '';
@@ -1407,14 +1722,25 @@ async function initializeFirebaseAuth() {
         renderWagerHistory();
         renderLedgerHistory();
       }
+      if (accountSignupRequested && verifiedGoogleUser) {
+        accountSignupRequested = false;
+        setActiveView('account');
+      }
       showMessage(
         elements.vfsMessage,
-        user
+        verifiedGoogleUser
           ? 'Verified account · wagers close when the server countdown reaches zero.'
           : 'Preview mode · view scheduled rounds and results; sign in to wager.'
       );
       updateVirtualFootballAction();
-      showMessage(elements.accountMessage, user ? 'Loading your account…' : 'Sign in to view your account.');
+      showMessage(
+        elements.accountMessage,
+        verifiedGoogleUser
+          ? 'Loading your account…'
+          : user
+            ? 'Use a verified Google account to unlock wagering and your promo balance.'
+            : 'Sign in to view your account.'
+      );
       await refreshState();
     });
   } catch (error) {

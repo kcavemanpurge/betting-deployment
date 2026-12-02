@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
-import { parseUnits } from './settlement.js';
+import { parseUnits, settleFootballFixture } from './settlement.js';
 
 const eventSchema = z.object({
   id: z.string().min(1).max(200),
@@ -12,7 +13,9 @@ const eventSchema = z.object({
       key: z.string(),
       outcomes: z.array(z.object({
         name: z.string(),
-        price: z.number().finite().positive()
+        price: z.number().finite().positive(),
+        point: z.number().finite().optional(),
+        description: z.string().optional()
       }))
     }))
   })).default([])
@@ -53,6 +56,17 @@ export interface NormalizedFootballEvent {
   status: 'SCHEDULED' | 'LIVE';
   startsAt: Date;
   odds: Partial<Record<'HOME' | 'DRAW' | 'AWAY', string>>;
+  markets: NormalizedMarketQuote[];
+}
+
+export interface NormalizedMarketQuote {
+  marketKey: 'MATCH_RESULT' | 'DOUBLE_CHANCE' | 'DRAW_NO_BET' | 'TOTALS' |
+    'SPREADS' | 'TEAM_TOTALS' | 'BOTH_TEAMS_SCORE';
+  selectionKey: 'HOME' | 'DRAW' | 'AWAY' | 'OVER' | 'UNDER' | 'YES' | 'NO' |
+    'HOME_DRAW' | 'HOME_AWAY' | 'DRAW_AWAY';
+  lineX10000: string | null;
+  teamKey: 'HOME' | 'AWAY' | null;
+  odds: string;
 }
 
 export interface NormalizedFootballScore {
@@ -91,6 +105,90 @@ function selectionForOutcome(
   return null;
 }
 
+function decimalUnits(value: number): bigint | null {
+  const text = String(value);
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(text)) return null;
+  return parseUnits(text);
+}
+
+function lineUnits(value: number | undefined): string | null {
+  if (value === undefined) return null;
+  const text = String(value);
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(text)) return null;
+  const negative = text.startsWith('-');
+  const units = decimalUnits(Math.abs(value));
+  if (units === null || units > 10_000_000n) return null;
+  const line = negative ? -units : units;
+  if (line % 5_000n !== 0n) return null;
+  return line.toString();
+}
+
+function outcomeSelection(
+  marketKey: string,
+  name: string,
+  description: string | undefined,
+  homeTeam: string,
+  awayTeam: string
+): { marketKey: NormalizedMarketQuote['marketKey']; selectionKey: NormalizedMarketQuote['selectionKey']; teamKey: 'HOME' | 'AWAY' | null } | null {
+  const normalized = name.trim().toLowerCase();
+  const team = selectionForOutcome(name, homeTeam, awayTeam);
+  if (marketKey === 'h2h' || marketKey === 'h2h_3_way') {
+    return team ? { marketKey: 'MATCH_RESULT', selectionKey: team, teamKey: null } : null;
+  }
+  if (marketKey === 'draw_no_bet') {
+    return team === 'HOME' || team === 'AWAY'
+      ? { marketKey: 'DRAW_NO_BET', selectionKey: team, teamKey: null }
+      : null;
+  }
+  if (marketKey === 'double_chance') {
+    const compact = normalized.replace(/\s+/g, ' ');
+    const home = homeTeam.trim().toLowerCase();
+    const away = awayTeam.trim().toLowerCase();
+    if ((compact.includes(home) && compact.includes('draw')) ||
+        compact === 'home or draw' || compact === 'draw or home') {
+      return { marketKey: 'DOUBLE_CHANCE', selectionKey: 'HOME_DRAW', teamKey: null };
+    }
+    if ((compact.includes(home) && compact.includes(away)) ||
+        compact === 'home or away' || compact === 'away or home') {
+      return { marketKey: 'DOUBLE_CHANCE', selectionKey: 'HOME_AWAY', teamKey: null };
+    }
+    if ((compact.includes(away) && compact.includes('draw')) ||
+        compact === 'draw or away' || compact === 'away or draw') {
+      return { marketKey: 'DOUBLE_CHANCE', selectionKey: 'DRAW_AWAY', teamKey: null };
+    }
+    return null;
+  }
+  if (marketKey === 'btts') {
+    if (normalized === 'yes') return { marketKey: 'BOTH_TEAMS_SCORE', selectionKey: 'YES', teamKey: null };
+    if (normalized === 'no') return { marketKey: 'BOTH_TEAMS_SCORE', selectionKey: 'NO', teamKey: null };
+    return null;
+  }
+  if (marketKey === 'totals' || marketKey === 'alternate_totals') {
+    if (normalized !== 'over' && normalized !== 'under') return null;
+    return {
+      marketKey: 'TOTALS',
+      selectionKey: normalized.toUpperCase() as 'OVER' | 'UNDER',
+      teamKey: null
+    };
+  }
+  if (marketKey === 'spreads' || marketKey === 'alternate_spreads') {
+    return team === 'HOME' || team === 'AWAY'
+      ? { marketKey: 'SPREADS', selectionKey: team, teamKey: team }
+      : null;
+  }
+  if (marketKey === 'team_totals') {
+    const teamSelection = selectionForOutcome(description ?? '', homeTeam, awayTeam);
+    if ((normalized !== 'over' && normalized !== 'under') ||
+        (teamSelection !== 'HOME' && teamSelection !== 'AWAY')) return null;
+    return {
+      marketKey: 'TEAM_TOTALS',
+      selectionKey: normalized.toUpperCase() as 'OVER' | 'UNDER',
+      teamKey: teamSelection
+    };
+  }
+  return null;
+}
+
 export function normalizeFootballEvent(
   raw: unknown,
   league: string,
@@ -106,18 +204,45 @@ export function normalizeFootballEvent(
   if (!Number.isFinite(startsAt.getTime())) return null;
 
   const bestOdds: Partial<Record<'HOME' | 'DRAW' | 'AWAY', bigint>> = {};
+  const bestMarkets = new Map<string, NormalizedMarketQuote & { units: bigint }>();
   for (const bookmaker of event.bookmakers) {
     for (const market of bookmaker.markets) {
-      if (market.key !== 'h2h') continue;
       for (const outcome of market.outcomes) {
-        const selection = selectionForOutcome(outcome.name, event.home_team, event.away_team);
-        if (!selection || outcome.price < 1 || outcome.price > 10_000) continue;
-        const price = String(outcome.price);
-        if (!/^(?:0|[1-9]\d*)(?:\.\d{1,4})?$/.test(price)) continue;
-        const units = parseUnits(price);
-        if (units >= 10_000n && units <= 100_000_000n &&
-            (bestOdds[selection] === undefined || units > bestOdds[selection])) {
+        const units = decimalUnits(outcome.price);
+        if (units === null || units < 10_000n || units > 100_000_000n) continue;
+        const mapped = outcomeSelection(
+          market.key,
+          outcome.name,
+          outcome.description,
+          event.home_team,
+          event.away_team
+        );
+        if (!mapped) continue;
+        const needsLine = ['TOTALS', 'SPREADS', 'TEAM_TOTALS'].includes(mapped.marketKey);
+        const line = needsLine ? lineUnits(outcome.point) : null;
+        if (needsLine && line === null) continue;
+        if ((mapped.marketKey === 'TOTALS' || mapped.marketKey === 'TEAM_TOTALS') &&
+            line !== null && BigInt(line) < 0n) continue;
+        const selection = mapped.marketKey === 'MATCH_RESULT'
+          ? mapped.selectionKey as 'HOME' | 'DRAW' | 'AWAY'
+          : null;
+        if (selection && (bestOdds[selection] === undefined || units > bestOdds[selection])) {
           bestOdds[selection] = units;
+        }
+        const key = [
+          mapped.marketKey,
+          mapped.selectionKey,
+          line ?? '',
+          mapped.teamKey ?? ''
+        ].join(':');
+        const previous = bestMarkets.get(key);
+        if (!previous || units > previous.units) {
+          bestMarkets.set(key, {
+            ...mapped,
+            lineX10000: line,
+            odds: (Number(units) / 10_000).toFixed(4),
+            units
+          });
         }
       }
     }
@@ -134,6 +259,24 @@ export function normalizeFootballEvent(
       if (units !== undefined) odds[selection] = (Number(units) / 10_000).toFixed(4);
     }
   }
+  const marketPriority: Record<NormalizedMarketQuote['marketKey'], number> = {
+    MATCH_RESULT: 0,
+    DOUBLE_CHANCE: 1,
+    DRAW_NO_BET: 2,
+    TOTALS: 3,
+    SPREADS: 4,
+    TEAM_TOTALS: 5,
+    BOTH_TEAMS_SCORE: 6
+  };
+  const markets = [...bestMarkets.values()]
+    .sort((left, right) =>
+      marketPriority[left.marketKey] - marketPriority[right.marketKey] ||
+      Number(left.lineX10000 ?? 0) - Number(right.lineX10000 ?? 0) ||
+      String(left.teamKey ?? '').localeCompare(String(right.teamKey ?? '')) ||
+      left.selectionKey.localeCompare(right.selectionKey)
+    )
+    .slice(0, 100)
+    .map(({ units: _units, ...market }) => market);
 
   return {
     providerEventId: event.id,
@@ -143,7 +286,8 @@ export function normalizeFootballEvent(
     awayTeam: event.away_team.trim(),
     status: startsAt.getTime() <= Date.now() ? 'LIVE' : 'SCHEDULED',
     startsAt,
-    odds
+    odds,
+    markets
   };
 }
 
@@ -246,8 +390,7 @@ async function saveEvents(pool: Pool, events: NormalizedFootballEvent[]): Promis
       );
       const fixtureId = fixtureResult.rows[0]?.fixture_id;
       if (!fixtureId) continue;
-      const selections = ['HOME', 'DRAW', 'AWAY'] as const;
-      if (event.odds.HOME === undefined || event.odds.AWAY === undefined) {
+      if (!event.markets.length) {
         await client.query(
           `UPDATE football_markets SET status = 'SUSPENDED', updated_at = NOW()
            WHERE fixture_id = $1 AND status = 'OPEN'`,
@@ -260,17 +403,27 @@ async function saveEvents(pool: Pool, events: NormalizedFootballEvent[]): Promis
          WHERE fixture_id = $1 AND status = 'OPEN'`,
         [fixtureId]
       );
-      for (const selection of selections) {
-        const odds = event.odds[selection];
-        if (odds === undefined) continue;
-        const oddsUnits = parseUnits(odds);
+      for (const market of event.markets) {
+        const oddsUnits = parseUnits(market.odds);
         await client.query(
-          `INSERT INTO football_markets (fixture_id, selection_key, odds_x10000)
-           VALUES ($1, $2, $3)
-           ON CONFLICT (fixture_id, market_key, selection_key) DO UPDATE
+          `INSERT INTO football_markets
+            (fixture_id, market_key, selection_key, line_x10000, team_key, odds_x10000)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (
+             fixture_id, market_key, selection_key,
+             (COALESCE(line_x10000, '-9223372036854775808'::BIGINT)),
+             (COALESCE(team_key, ''))
+           ) DO UPDATE
              SET odds_x10000 = EXCLUDED.odds_x10000, status = 'OPEN', updated_at = NOW()
              WHERE football_markets.status <> 'SETTLED'`,
-          [fixtureId, selection, oddsUnits.toString()]
+          [
+            fixtureId,
+            market.marketKey,
+            market.selectionKey,
+            market.lineX10000,
+            market.teamKey,
+            oddsUnits.toString()
+          ]
         );
       }
     }
@@ -310,6 +463,16 @@ async function saveScoreSnapshots(
           event.resultSelection
         ]
       );
+      if (event.homeScore !== null && event.awayScore !== null) {
+        await client.query(
+          `UPDATE visual_football_fixtures
+           SET home_score = $2, away_score = $3,
+               status = CASE WHEN $4 = 'LIVE' THEN 'LIVE' ELSE status END,
+               updated_at = NOW()
+           WHERE provider_event_id = $1 AND status IN ('SCHEDULED', 'LIVE')`,
+          [event.providerEventId, event.homeScore, event.awayScore, event.status]
+        );
+      }
     }
     await client.query('COMMIT');
   } catch (error) {
@@ -317,6 +480,29 @@ async function saveScoreSnapshots(
     throw error;
   } finally {
     client.release();
+  }
+
+  for (const event of events) {
+    if (event.status !== 'COMPLETED' || event.homeScore === null || event.awayScore === null) {
+      continue;
+    }
+    const fixture = await pool.query<{ fixture_id: string }>(
+      `SELECT fixture_id FROM visual_football_fixtures
+       WHERE provider_event_id = $1`,
+      [event.providerEventId]
+    );
+    const fixtureId = fixture.rows[0]?.fixture_id;
+    if (!fixtureId) continue;
+    const settlementKey = createHash('sha256')
+      .update(`${event.providerEventId}:${event.homeScore}:${event.awayScore}`)
+      .digest('hex');
+    await settleFootballFixture(pool, {
+      fixtureId,
+      homeGoals: event.homeScore,
+      awayGoals: event.awayScore,
+      adminUid: 'odds-api',
+      idempotencyKey: `odds-score:${settlementKey}`
+    });
   }
 }
 
@@ -329,7 +515,10 @@ export async function syncFootballLeague(
   const url = new URL(`${oddsApiBaseUrl()}/sports/${league.key}/odds/`);
   url.searchParams.set('apiKey', apiKey);
   url.searchParams.set('regions', league.regions);
-  url.searchParams.set('markets', 'h2h');
+  const supportedMarkets = league.sport === 'Soccer'
+    ? 'h2h,totals,spreads,team_totals,btts,double_chance,draw_no_bet'
+    : 'h2h,totals,spreads';
+  url.searchParams.set('markets', supportedMarkets);
   url.searchParams.set('oddsFormat', 'decimal');
 
   const response = await fetcher(url, { signal: AbortSignal.timeout(20_000) });

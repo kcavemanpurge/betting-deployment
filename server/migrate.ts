@@ -32,7 +32,9 @@ async function main(): Promise<void> {
       '003_virtual_football_2627',
       '004_football_event_history',
       '005_vfs_rounds',
-      '006_multisport_feed'
+      '006_multisport_feed',
+      '007_account_profiles_kyc',
+      '008_market_catalogs_cashout'
     ]) {
       const applied = await client.query(
         'SELECT 1 FROM schema_migrations WHERE version = $1',

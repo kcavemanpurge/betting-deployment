@@ -158,6 +158,19 @@ export async function requestWithdrawal(pool: Pool, input: WithdrawalInput): Pro
     const prior = await findExisting(client, input.identity.uid, idempotencyKey, requestHash);
     if (prior) return response(prior, false);
 
+    const verification = await client.query<{ status: string }>(
+      `SELECT status
+       FROM kyc_submissions
+       WHERE firebase_uid = $1
+       ORDER BY created_at DESC
+       LIMIT 1
+       FOR SHARE`,
+      [input.identity.uid]
+    );
+    if (verification.rows[0]?.status !== 'APPROVED') {
+      throw new DomainError('Identity verification must be approved before requesting a withdrawal.', 403);
+    }
+
     const user = await client.query<{ withdrawable_balance: string }>(
       `SELECT withdrawable_balance FROM users WHERE firebase_uid = $1 FOR UPDATE`,
       [input.identity.uid]

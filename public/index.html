@@ -12,15 +12,15 @@
   <header class="topbar">
     <a class="brand" href="#arena" aria-label="Sovereign Bets Game Arena">
       <span class="brand-mark">S</span>
-      <span><strong>SOVEREIGN <i>BETS</i></strong><small>SPORTS · FLIGHT · VIRTUAL FOOTBALL</small></span>
+      <span><strong>SOVEREIGN <i>BETS</i></strong></span>
     </a>
     <div class="top-actions">
-      <span id="connection-status" class="connection-status" role="status"><i></i>FEED CONNECTING</span>
       <span class="server-clock"><small>SERVER TIME · UTC</small><strong id="server-clock">--:--:--</strong></span>
       <div class="balance-summary" aria-label="Account balances">
         <span><small>AVAILABLE</small><strong id="header-withdrawable">SIGN IN</strong></span>
-        <span class="promo-balance"><small id="header-promo-label">WELCOME GRANT</small><strong id="header-promo">$1,000.00</strong></span>
+        <span id="header-promo-summary" class="promo-balance"><small id="header-promo-label">WELCOME GRANT</small><strong id="header-promo">$1,000.00</strong></span>
       </div>
+      <button id="create-account" class="button button-primary" type="button">Create account</button>
       <button id="sign-in" class="button button-outline" type="button">Sign in</button>
       <button id="sign-out" class="button button-outline" type="button" hidden>Sign out</button>
     </div>
@@ -35,9 +35,8 @@
       <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live Events</a>
       <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFS</small></a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
-      <a class="nav-link" href="#profile" data-view="profile"><span>♙</span>User Profile &amp; Bet History</a>
-      <a class="nav-link" href="#vault" data-view="vault"><span>◫</span>Balance &amp; Vault</a>
-      <div class="nav-promo">
+      <a class="nav-link" href="#account" data-view="account"><span>♙</span>Account &amp; Balance</a>
+      <div id="nav-promo" class="nav-promo">
         <span class="promo-spark">✦</span>
         <strong>WELCOME BONUS</strong>
         <b>$1,000</b>
@@ -55,7 +54,7 @@
             <p class="subhead">Explore live sports, browse markets, or enter a simulated game. Choose a destination to continue.</p>
             <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
           </div>
-          <div class="hub-grant">
+          <div id="hub-grant" class="hub-grant">
             <span class="promo-icon" aria-hidden="true">✦</span>
             <div><small>WELCOME PLAY GRANT</small><strong>$1,000.00</strong><span>Credited after verified sign-in</span></div>
           </div>
@@ -86,9 +85,9 @@
             <span class="hub-card-icon">⚽</span><small>SIMULATED EVENTS</small><strong>Virtual Football</strong>
             <span>Bet during the countdown, then follow settlement.</span><b>Open VFS matchday →</b>
           </a>
-          <a class="hub-card" href="#profile" data-open-view="profile">
-            <span class="hub-card-icon">♙</span><small>ACCOUNT</small><strong>Profile &amp; History</strong>
-            <span>Review server-recorded wagers and results.</span><b>View account →</b>
+          <a class="hub-card" href="#account" data-open-view="account">
+            <span class="hub-card-icon">♙</span><small>ACCOUNT</small><strong>Account &amp; Balance</strong>
+            <span>Manage your profile, verification, and balance.</span><b>Open account →</b>
           </a>
         </div>
       </section>
@@ -104,21 +103,46 @@
             </div>
           </div>
         </div>
-        <div class="flight-stage">
-          <svg id="flight-canvas" viewBox="0 0 1000 400" role="img" aria-label="Flight multiplier trajectory">
-            <g class="flight-grid">
-              <path d="M 40 30 V 380 M 140 30 V 380 M 240 30 V 380 M 340 30 V 380 M 440 30 V 380 M 540 30 V 380 M 640 30 V 380 M 740 30 V 380 M 840 30 V 380 M 940 30 V 380" />
-              <path d="M 20 80 H 980 M 20 140 H 980 M 20 200 H 980 M 20 260 H 980 M 20 320 H 980 M 20 380 H 980" />
-            </g>
-            <path id="flight-path" class="flight-path" d="" />
-            <circle id="flight-point" class="flight-point" cx="0" cy="0" r="0" />
-          </svg>
-          <div class="flight-flight-icon" aria-hidden="true">✈</div>
-          <div class="multiplier">
-            <small id="multiplier-label">CURRENT MULTIPLIER</small>
-            <strong id="current-multiplier">—</strong>
+        <div class="aviator-play-layout">
+          <div class="flight-stage">
+            <svg id="flight-canvas" viewBox="0 0 1000 400" role="img" aria-label="Flight multiplier trajectory">
+              <g class="flight-grid">
+                <path d="M 40 30 V 380 M 140 30 V 380 M 240 30 V 380 M 340 30 V 380 M 440 30 V 380 M 540 30 V 380 M 640 30 V 380 M 740 30 V 380 M 840 30 V 380 M 940 30 V 380" />
+                <path d="M 20 80 H 980 M 20 140 H 980 M 20 200 H 980 M 20 260 H 980 M 20 320 H 980 M 20 380 H 980" />
+              </g>
+              <path id="flight-path" class="flight-path" d="" />
+              <circle id="flight-point" class="flight-point" cx="0" cy="0" r="0" />
+              <g id="flight-plane" class="flight-plane" aria-hidden="true">
+                <path d="M 0 0 L 18 -5 L 34 -3 L 48 -10 L 52 -7 L 43 0 L 52 7 L 48 10 L 34 3 L 18 5 Z" />
+              </g>
+            </svg>
+            <div class="multiplier">
+              <small id="multiplier-label">CURRENT MULTIPLIER</small>
+              <strong id="current-multiplier">—</strong>
+            </div>
+            <span id="flight-message" class="flight-message">Waiting for the next round.</span>
           </div>
-          <span id="flight-message" class="flight-message">Waiting for the next round.</span>
+          <form id="aviator-form" class="rail-wager-form aviator-wager-form" hidden>
+            <div class="selection-summary"><strong>AVIATOR FLIGHT</strong><span id="aviator-slip-mode">Manual cash-out</span></div>
+            <div class="slip-odds-row"><span>LIVE MULTIPLIER</span><strong id="aviator-slip-odds">—</strong></div>
+            <label for="aviator-stake">Stake</label>
+            <div class="stake-entry"><span>$</span><input id="aviator-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
+            <div class="stake-chips" data-stake-target="aviator-stake">
+              <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
+              <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
+              <button type="button" data-stake="max">MAX</button>
+            </div>
+            <label id="auto-cashout-label" for="auto-cashout">Auto cash-out target (optional)</label>
+            <div class="stake-entry"><span>×</span><input id="auto-cashout" name="autoCashout" inputmode="decimal" autocomplete="off" placeholder="2.00"></div>
+            <div class="potential-return"><span>EST. RETURN AT TARGET</span><strong id="aviator-return">$0.00</strong></div>
+            <button id="aviator-submit" class="button button-primary place-bet" type="submit" disabled>Join flight</button>
+            <button id="aviator-cashout" class="button button-secondary place-bet" type="button" disabled>Cash out</button>
+            <p id="aviator-message" class="inline-message" role="status" aria-live="polite">Sign in and wait for an open round.</p>
+          </form>
+        </div>
+        <div class="crash-history">
+          <div class="crash-history-heading"><strong>RECENT CRASHES</strong><small>SERVER-RECORDED · LAST 10 ROUNDS</small></div>
+          <div id="recent-crashes" class="recent-crashes" aria-live="polite"><span class="crash-history-empty">No completed flights yet.</span></div>
         </div>
         <div class="round-details">
           <span>ROUND <strong id="round-id">—</strong></span>
@@ -131,7 +155,11 @@
             <button id="aviator-auto" class="button button-primary" type="button">Auto cash-out</button>
           </div>
         </div>
-        <p class="preview-disclaimer">Displayed crash badges and practice flight are illustrative only. Live round outcomes come from the server.</p>
+        <p class="preview-disclaimer">Crash points are persisted by the live service. The local flight curve is labeled when used as a preview.</p>
+        <section class="module-history" aria-labelledby="aviator-history-title">
+          <div class="module-history-heading"><h3 id="aviator-history-title">Aviator bet history</h3><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
+          <div id="aviator-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see Aviator wagers.</p></div>
+        </section>
       </section>
 
       <section class="panel event-section" id="market-board" aria-labelledby="market-board-title" data-view-membership="markets" data-event-view="markets">
@@ -159,6 +187,10 @@
         </div>
         <p id="sports-empty" class="empty-state">No upcoming fixtures are available for the selected filters.</p>
         <div id="sports-events" class="event-list" aria-label="Upcoming sports events"></div>
+        <section class="module-history" aria-labelledby="sports-history-title">
+          <div class="module-history-heading"><h3 id="sports-history-title">Sports bet history</h3><button class="history-refresh" type="button" data-refresh-history="FOOTBALL">Refresh</button></div>
+          <div id="sports-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see sports wagers.</p></div>
+        </section>
       </section>
 
       <section class="panel event-section" id="live-events" aria-labelledby="live-title" data-view-membership="live" data-event-view="live">
@@ -194,11 +226,16 @@
             <button id="vfs-scores-mode" class="button button-outline" type="button" aria-pressed="false">Scores only</button>
             <button id="vfs-fast-mode" class="button button-outline" type="button" aria-pressed="false">Fast view</button>
           </div>
+          <button id="toggle-league-table" class="button button-outline" type="button" aria-expanded="false" aria-controls="league-source">View league table</button>
         </div>
         <p id="vfs-message" class="vfs-message" role="status">Waiting for the server to schedule the next match.</p>
         <p class="small-note">Fast view accelerates visuals only. The server betting countdown and settlement timing are unchanged.</p>
         <p id="vfs-empty" class="empty-state">Waiting for the first scheduled match.</p>
         <div id="vfs-events" class="event-list"></div>
+        <section class="module-history" aria-labelledby="vfs-history-title">
+          <div class="module-history-heading"><h3 id="vfs-history-title">Virtual football bet history</h3><button class="history-refresh" type="button" data-refresh-history="VFS">Refresh</button></div>
+          <div id="vfs-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see virtual football wagers.</p></div>
+        </section>
         <div id="practice-match" class="practice-match" aria-label="Virtual football match view" hidden>
           <div class="practice-heading">
             <div><span class="practice-kicker">SERVER SIMULATION</span><strong>Selected match</strong></div>
@@ -232,35 +269,57 @@
           </svg>
           <p class="practice-disclaimer">Scores, odds, wagers, and payouts are recorded and settled by the server. Guests can follow rounds but cannot wager.</p>
         </div>
-        <div class="league-source">
+        <div class="league-source" id="league-source" hidden>
           <div class="league-source-heading"><strong>2026/27 Virtual League Tables</strong><span>SQL SOURCE</span></div>
           <div id="league-catalog" class="league-catalog"></div>
           <p id="league-source-empty" class="league-source-empty">Virtual football team data is unavailable.</p>
         </div>
       </section>
 
-      <section class="panel account-panel" id="profile" aria-labelledby="profile-title" data-view-membership="profile">
+      <section class="panel account-panel" id="account" aria-labelledby="account-title" data-view-membership="account">
         <div class="panel-heading">
-          <div><p class="eyebrow">ACCOUNT · WAGER HISTORY</p><h2 id="profile-title">Your profile</h2></div>
+          <div><p class="eyebrow">ACCOUNT · BALANCE · VERIFICATION</p><h2 id="account-title">Your account</h2></div>
           <button id="refresh-state" class="button button-outline" type="button">Refresh</button>
         </div>
         <div class="profile-summary">
           <span>ACCOUNT STATUS<strong id="profile-status">Guest</strong></span>
-          <span>HISTORY<strong>Server-recorded wagers only</strong></span>
         </div>
-        <div class="history-table-wrap">
-          <table class="history-table">
-            <thead><tr><th>Ticket / Event</th><th>Selection</th><th>Stake</th><th>Multiplier</th><th>Return / Status</th><th>Action</th></tr></thead>
-            <tbody id="profile-history"><tr><td colspan="6" class="history-empty">Sign in to see your wager history.</td></tr></tbody>
-          </table>
-        </div>
-      </section>
+        <form id="account-profile-form" class="account-form">
+          <div class="module-history-heading"><h3>Profile details</h3><span id="profile-save-status" class="small-note">Sign in to create your account.</span></div>
+          <label for="profile-first-name">First name</label>
+          <input id="profile-first-name" name="firstName" autocomplete="given-name" maxlength="80" required>
+          <label for="profile-last-name">Last name</label>
+          <input id="profile-last-name" name="lastName" autocomplete="family-name" maxlength="80" required>
+          <label for="profile-email">Verified email</label>
+          <input id="profile-email" name="email" type="email" autocomplete="email" readonly>
+          <label for="profile-country">Country (ISO 3166-1 alpha-2)</label>
+          <input id="profile-country" name="countryCode" autocomplete="country" maxlength="2" pattern="[A-Za-z]{2}" placeholder="US" required>
+          <button id="profile-save" class="button button-primary" type="submit" disabled>Save profile</button>
+        </form>
 
-      <section class="panel account-panel" id="vault" aria-labelledby="account-title" data-view-membership="vault">
-        <div class="panel-heading">
-          <div><p class="eyebrow">BALANCE &amp; VAULT</p><h2 id="account-title">Account balances</h2></div>
-          <span class="status-chip">PROMO PLAY</span>
-        </div>
+        <section class="kyc-section" aria-labelledby="kyc-title">
+          <div class="module-history-heading"><h3 id="kyc-title">Identity verification</h3><span id="kyc-status" class="status-chip">NOT SUBMITTED</span></div>
+          <p class="small-note">Upload a government-issued ID from your country. A reviewer will manually verify it. Documents are encrypted at rest and are not shared with an external verification provider.</p>
+          <form id="kyc-form" class="account-form">
+            <label for="kyc-country">ID issuing country</label>
+            <input id="kyc-country" name="countryCode" maxlength="2" pattern="[A-Za-z]{2}" placeholder="US" required>
+            <label for="kyc-document-type">Document type</label>
+            <select id="kyc-document-type" name="documentType" required>
+              <option value="">Select a document</option><option value="PASSPORT">Passport</option>
+              <option value="NATIONAL_ID">National identity card</option><option value="DRIVERS_LICENSE">Driver's license</option>
+            </select>
+            <label for="kyc-document">Document image or PDF (maximum 5 MB)</label>
+            <input id="kyc-document" name="document" type="file" accept="image/jpeg,image/png,application/pdf" required>
+            <button id="kyc-submit" class="button button-primary" type="submit" disabled>Submit for manual review</button>
+            <p id="kyc-message" class="inline-message" role="status" aria-live="polite">Sign in and save your profile first.</p>
+          </form>
+        </section>
+
+        <section id="kyc-admin-tools" class="kyc-section" aria-labelledby="kyc-admin-title" hidden>
+          <div class="module-history-heading"><h3 id="kyc-admin-title">Manual review queue</h3><button id="refresh-kyc-queue" class="history-refresh" type="button">Refresh</button></div>
+          <div id="kyc-admin-queue" class="module-bet-history"></div>
+        </section>
+
         <div class="account-grid">
           <div><small>PROMO BALANCE</small><strong id="account-promo">—</strong></div>
           <div><small>WITHDRAWABLE BALANCE</small><strong id="account-withdrawable">—</strong></div>
@@ -291,17 +350,13 @@
       </section>
     </main>
 
-    <aside class="right-rail" aria-label="Bet slip" data-view-membership="aviator markets sports live vfs">
+    <aside class="right-rail" aria-label="Bet slip" data-view-membership="markets sports live vfs">
       <div class="rail-heading">
         <div><p class="eyebrow">YOUR WAGERS</p><h2>Bet Slip</h2></div>
         <span id="slip-selection-count" class="slip-badge">0</span>
       </div>
-      <div class="slip-tabs" role="tablist" aria-label="Bet slip views">
-        <button id="slip-tab-single" class="slip-tab active" type="button" role="tab" aria-selected="true">Single Bet Slip</button>
-        <button id="slip-tab-bets" class="slip-tab" type="button" role="tab" aria-selected="false">My Bets <span id="open-bet-count">0</span></button>
-      </div>
       <div id="single-slip" class="slip-content">
-        <p class="slip-mode" id="slip-mode">SELECT A MARKET OR FLIGHT</p>
+        <p class="slip-mode" id="slip-mode">SELECT A MARKET OR MATCH</p>
         <form id="football-form" class="rail-wager-form" hidden>
           <div id="selected-market" class="selection-summary">Choose a market to build your slip.</div>
           <div class="slip-odds-row"><span>ODDS</span><strong id="football-odds">—</strong></div>
@@ -330,29 +385,8 @@
           <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Place VFS wager</button>
           <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place an account-funded wager.</p>
         </form>
-        <form id="aviator-form" class="rail-wager-form" hidden>
-          <div class="selection-summary"><strong>AVIATOR FLIGHT</strong><span id="aviator-slip-mode">Manual cash-out</span></div>
-          <div class="slip-odds-row"><span>LIVE MULTIPLIER</span><strong id="aviator-slip-odds">—</strong></div>
-          <label for="aviator-stake">Stake</label>
-          <div class="stake-entry"><span>$</span><input id="aviator-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
-          <div class="stake-chips" data-stake-target="aviator-stake">
-            <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
-            <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
-            <button type="button" data-stake="max">MAX</button>
-          </div>
-          <label id="auto-cashout-label" for="auto-cashout">Auto cash-out target (optional)</label>
-          <div class="stake-entry"><span>×</span><input id="auto-cashout" name="autoCashout" inputmode="decimal" autocomplete="off" placeholder="2.00"></div>
-          <div class="potential-return"><span>EST. RETURN AT TARGET</span><strong id="aviator-return">$0.00</strong></div>
-          <button id="aviator-submit" class="button button-primary place-bet" type="submit" disabled>Join flight</button>
-          <button id="aviator-cashout" class="button button-secondary place-bet" type="button" disabled>Cash out</button>
-          <p id="aviator-message" class="inline-message" role="status" aria-live="polite">Sign in and wait for an open round.</p>
-        </form>
-        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select an event price, VFS outcome, or flight wager to get started.</small></div>
+        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong>        <small>Select an event price or VFS outcome to get started.</small></div>
         <p class="parlay-note">Accumulator bets are not available yet. Add one selection at a time.</p>
-      </div>
-      <div id="bets-slip" class="slip-content" hidden>
-        <div class="my-bets-heading"><strong>Recent wagers</strong><button id="refresh-bets" type="button">↻</button></div>
-        <div id="rail-history" class="rail-history"><p class="history-empty">Sign in to view your bets.</p></div>
       </div>
       <div class="rail-footer"><span>SECURE SERVER SETTLEMENT</span><span>UTC · <strong id="rail-clock">--:--:--</strong></span></div>
     </aside>

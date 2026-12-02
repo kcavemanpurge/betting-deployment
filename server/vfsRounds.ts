@@ -3,6 +3,7 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { settleVirtualFootballWagers } from './settlement.js';
 import {
   simulateScore,
+  generateVirtualFootballMarkets,
   virtualFootballLeagues,
   type VirtualFootballLeagueCode
 } from './virtualFootball.js';
@@ -149,13 +150,14 @@ export async function advanceVirtualFootballLeague(
       const pair = pairResult.rows[0];
       if (!pair) throw new Error(`No virtual football teams are available for ${leagueCode}.`);
       const odds = calculateVirtualFootballOdds(pair.home_rating, pair.away_rating);
-      await client.query(
+      const newRound = await client.query<{ round_id: string }>(
         `INSERT INTO vfs_rounds
           (league_code, home_team_id, away_team_id, home_team, away_team,
            home_rating, away_rating, home_odds_x10000, draw_odds_x10000,
            away_odds_x10000, status, betting_closes_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                 'BETTING', NOW() + ($11 * INTERVAL '1 millisecond'))`,
+                 'BETTING', NOW() + ($11 * INTERVAL '1 millisecond'))
+         RETURNING round_id`,
         [
           leagueCode,
           pair.home_id,
@@ -170,6 +172,23 @@ export async function advanceVirtualFootballLeague(
           VFS_BETTING_WINDOW_MS
         ]
       );
+      const roundId = newRound.rows[0]?.round_id;
+      if (!roundId) throw new Error('The virtual football round was not created.');
+      for (const quote of generateVirtualFootballMarkets(pair.home_rating, pair.away_rating)) {
+        await client.query(
+          `INSERT INTO vfs_markets
+            (round_id, market_key, selection_key, line_x10000, team_key, odds_x10000)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [
+            roundId,
+            quote.marketKey,
+            quote.selectionKey,
+            quote.lineX10000,
+            quote.teamKey,
+            quote.oddsX10000.toString()
+          ]
+        );
+      }
       await client.query('COMMIT');
       return;
     }
@@ -204,7 +223,17 @@ export async function advanceVirtualFootballLeague(
         score.homeGoals,
         score.awayGoals
       );
-      await settleVirtualFootballWagers(client, activeRound.round_id, result);
+      await client.query(
+        `UPDATE vfs_markets SET status = 'SETTLED', updated_at = NOW()
+         WHERE round_id = $1 AND status <> 'SETTLED'`,
+        [activeRound.round_id]
+      );
+      await settleVirtualFootballWagers(
+        client,
+        activeRound.round_id,
+        score.homeGoals,
+        score.awayGoals
+      );
     }
 
     await client.query('COMMIT');

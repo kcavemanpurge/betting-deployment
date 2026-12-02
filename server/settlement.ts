@@ -33,6 +33,7 @@ interface WagerRow extends QueryResultRow {
   wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS';
   fixture_id: string | null;
   market_id: string | null;
+  vfs_market_id?: string | null;
   round_id: string | null;
   vfs_round_id?: string | null;
   selection_key: string | null;
@@ -181,7 +182,7 @@ async function findExistingWager(
   requestHash: string
 ): Promise<WagerRow | null> {
   const result = await client.query<WagerRow>(
-    `SELECT wager_id, user_id, wager_type, fixture_id, market_id, round_id, selection_key,
+    `SELECT wager_id, user_id, wager_type, fixture_id, market_id, vfs_market_id, round_id, selection_key,
             stake_units, promo_stake_units, withdrawable_stake_units, odds_x10000,
             auto_cashout_x10000, settled_multiplier_x10000, status, payout_units, request_hash
      FROM wagers WHERE user_id = $1 AND idempotency_key = $2`,
@@ -204,6 +205,7 @@ function wagerResponse(row: WagerRow): Record<string, string | null> {
     payout: formatUnits(row.payout_units),
     fixtureId: row.fixture_id,
     marketId: row.market_id,
+    vfsMarketId: row.vfs_market_id ?? null,
     roundId: row.round_id,
     vfsRoundId: row.vfs_round_id ?? null,
     selection: row.selection_key,
@@ -279,26 +281,37 @@ export async function placeFootballWager(
     const prior = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
     if (prior) return wagerResponse(prior);
 
+    const marketReference = await client.query<{ fixture_id: string }>(
+      `SELECT fixture_id FROM football_markets WHERE market_id = $1`,
+      [input.marketId]
+    );
+    const fixtureId = marketReference.rows[0]?.fixture_id;
+    if (!fixtureId) throw new DomainError('That market is not available.', 409);
+    const fixtureResult = await client.query<{ status: string }>(
+      `SELECT status FROM visual_football_fixtures WHERE fixture_id = $1 FOR UPDATE`,
+      [fixtureId]
+    );
+    const fixture = fixtureResult.rows[0];
+    if (!fixture) throw new DomainError('That market is not available.', 409);
     const marketResult = await client.query<{
       market_id: string;
       fixture_id: string;
       selection_key: string;
       odds_x10000: string;
       market_status: string;
-      fixture_status: string;
+      odds_fresh: boolean;
     }>(
-      `SELECT m.market_id, m.fixture_id, m.selection_key, m.odds_x10000,
-              m.status AS market_status, f.status AS fixture_status
-       FROM football_markets m
-       JOIN visual_football_fixtures f ON f.fixture_id = m.fixture_id
-       WHERE m.market_id = $1
-         AND m.updated_at >= NOW() - INTERVAL '15 minutes'
-       FOR UPDATE OF f, m`,
-      [input.marketId]
+      `SELECT market_id, fixture_id, selection_key, odds_x10000,
+              status AS market_status,
+              updated_at >= NOW() - INTERVAL '15 minutes' AS odds_fresh
+       FROM football_markets
+       WHERE market_id = $1 AND fixture_id = $2
+       FOR UPDATE`,
+      [input.marketId, fixtureId]
     );
     const market = marketResult.rows[0];
-    if (!market || market.market_status !== 'OPEN' ||
-        !['SCHEDULED', 'LIVE'].includes(market.fixture_status)) {
+    if (!market || !market.odds_fresh || market.market_status !== 'OPEN' ||
+        !['SCHEDULED', 'LIVE'].includes(fixture.status)) {
       throw new DomainError('That market is not available.', 409);
     }
 
@@ -339,7 +352,7 @@ export async function placeVirtualFootballWager(
   input: {
     userId: string;
     roundId: string;
-    selection: 'HOME' | 'DRAW' | 'AWAY';
+    marketId: string;
     stake: string;
     idempotencyKey: string;
   }
@@ -351,7 +364,7 @@ export async function placeVirtualFootballWager(
   const request = {
     type: 'VFS',
     roundId: input.roundId,
-    selection: input.selection,
+    marketId: input.marketId,
     stake: input.stake
   };
   const requestHash = hashRequest(request);
@@ -361,51 +374,63 @@ export async function placeVirtualFootballWager(
     const prior = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
     if (prior) return wagerResponse(prior);
 
+    const marketReference = await client.query<{ round_id: string }>(
+      `SELECT round_id FROM vfs_markets WHERE vfs_market_id = $1`,
+      [input.marketId]
+    );
+    if (marketReference.rows[0]?.round_id !== input.roundId) {
+      throw new DomainError('Virtual football market not found.', 404);
+    }
     const roundResult = await client.query<{
-      round_id: string;
       status: string;
       betting_open: boolean;
-      home_odds_x10000: string;
-      draw_odds_x10000: string;
-      away_odds_x10000: string;
     }>(
-      `SELECT round_id, status, betting_closes_at > NOW() AS betting_open,
-              home_odds_x10000, draw_odds_x10000, away_odds_x10000
+      `SELECT status, betting_closes_at > NOW() AS betting_open
        FROM vfs_rounds WHERE round_id = $1 FOR UPDATE`,
       [input.roundId]
     );
     const round = roundResult.rows[0];
     if (!round) throw new DomainError('Virtual football round not found.', 404);
-    if (round.status !== 'BETTING' || !round.betting_open) {
+    const marketResult = await client.query<{
+      vfs_market_id: string;
+      round_id: string;
+      market_status: string;
+      selection_key: string;
+      odds_x10000: string;
+    }>(
+      `SELECT vfs_market_id, round_id, status AS market_status, selection_key, odds_x10000
+       FROM vfs_markets
+       WHERE vfs_market_id = $1 AND round_id = $2
+       FOR UPDATE`,
+      [input.marketId, input.roundId]
+    );
+    const market = marketResult.rows[0];
+    if (!market) throw new DomainError('Virtual football market not found.', 404);
+    if (market.market_status !== 'OPEN' || round.status !== 'BETTING' || !round.betting_open) {
       throw new DomainError('Betting is closed for this virtual football match.', 409);
     }
-
-    const odds = {
-      HOME: round.home_odds_x10000,
-      DRAW: round.draw_odds_x10000,
-      AWAY: round.away_odds_x10000
-    }[input.selection];
     const user = await lockUser(client, input.userId);
     const rechecked = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
     if (rechecked) return wagerResponse(rechecked);
     const split = splitStake(stake, user);
     const wagerResult = await client.query<WagerRow>(
       `INSERT INTO wagers
-        (user_id, wager_type, vfs_round_id, selection_key, stake_units,
+        (user_id, wager_type, vfs_round_id, vfs_market_id, selection_key, stake_units,
          promo_stake_units, withdrawable_stake_units, odds_x10000, idempotency_key, request_hash)
-       VALUES ($1, 'VFS', $2, $3, $4, $5, $6, $7, $8, $9)
+       VALUES ($1, 'VFS', $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING wager_id, user_id, wager_type, fixture_id, market_id, round_id, vfs_round_id,
-                 selection_key, stake_units, promo_stake_units, withdrawable_stake_units,
+                 vfs_market_id, selection_key, stake_units, promo_stake_units, withdrawable_stake_units,
                  odds_x10000, auto_cashout_x10000, settled_multiplier_x10000,
                  status, payout_units, request_hash`,
       [
         input.userId,
-        round.round_id,
-        input.selection,
+        market.round_id,
+        market.vfs_market_id,
+        market.selection_key,
         stake.toString(),
         split.promo.toString(),
         split.withdrawable.toString(),
-        odds,
+        market.odds_x10000,
         idempotencyKey,
         requestHash
       ]
@@ -421,23 +446,34 @@ export async function settleFootballFixture(
   pool: Pool,
   input: {
     fixtureId: string;
-    result: 'HOME' | 'DRAW' | 'AWAY';
+    homeGoals: number;
+    awayGoals: number;
     adminUid: string;
     idempotencyKey: string;
   }
 ): Promise<{ fixtureId: string; status: string; settledWagers: number }> {
   const idempotencyKey = validateIdempotencyKey(input.idempotencyKey);
-  const requestHash = hashRequest({ fixtureId: input.fixtureId, result: input.result });
+  const resultSelection = input.homeGoals > input.awayGoals
+    ? 'HOME'
+    : input.homeGoals < input.awayGoals ? 'AWAY' : 'DRAW';
+  const requestHash = hashRequest({
+    fixtureId: input.fixtureId,
+    homeGoals: input.homeGoals,
+    awayGoals: input.awayGoals
+  });
 
   return inTransaction(pool, async (client) => {
     const fixtureResult = await client.query<{
       fixture_id: string;
       status: string;
       result_selection: string | null;
+      home_score: number | null;
+      away_score: number | null;
       settlement_idempotency_key: string | null;
       settlement_request_hash: string | null;
     }>(
-      `SELECT fixture_id, status, result_selection, settlement_idempotency_key, settlement_request_hash
+      `SELECT fixture_id, status, result_selection, home_score, away_score,
+              settlement_idempotency_key, settlement_request_hash
        FROM visual_football_fixtures WHERE fixture_id = $1 FOR UPDATE`,
       [input.fixtureId]
     );
@@ -456,35 +492,67 @@ export async function settleFootballFixture(
 
     await client.query(
       `UPDATE visual_football_fixtures
-       SET status = 'SETTLED', result_selection = $2, settled_by = $3,
-           settlement_idempotency_key = $4, settlement_request_hash = $5, updated_at = NOW()
+       SET status = 'SETTLED', home_score = $2, away_score = $3,
+           result_selection = $4, settled_by = $5, settlement_idempotency_key = $6,
+           settlement_request_hash = $7, updated_at = NOW()
        WHERE fixture_id = $1`,
-      [input.fixtureId, input.result, input.adminUid, idempotencyKey, requestHash]
+      [
+        input.fixtureId,
+        input.homeGoals,
+        input.awayGoals,
+        resultSelection,
+        input.adminUid,
+        idempotencyKey,
+        requestHash
+      ]
     );
     await client.query(`UPDATE football_markets SET status = 'SETTLED' WHERE fixture_id = $1`, [input.fixtureId]);
 
-    const wagersResult = await client.query<WagerRow>(
-      `SELECT wager_id, user_id, wager_type, fixture_id, market_id, round_id, selection_key,
-              stake_units, promo_stake_units, withdrawable_stake_units, odds_x10000,
-              auto_cashout_x10000, status, payout_units, request_hash
-       FROM wagers
-       WHERE fixture_id = $1 AND wager_type = 'FOOTBALL' AND status = 'OPEN'
-       ORDER BY user_id, placed_at, wager_id
-       FOR UPDATE`,
+    const wagersResult = await client.query<WagerRow & {
+      market_key: string;
+      line_x10000: string | null;
+      team_key: string | null;
+    }>(
+      `SELECT w.wager_id, w.user_id, w.wager_type, w.fixture_id, w.market_id, w.vfs_market_id,
+              w.round_id, w.vfs_round_id, w.selection_key, w.stake_units,
+              w.promo_stake_units, w.withdrawable_stake_units, w.odds_x10000,
+              w.auto_cashout_x10000, w.settled_multiplier_x10000, w.status,
+              w.payout_units, w.request_hash, m.market_key, m.line_x10000, m.team_key
+       FROM wagers w
+       JOIN football_markets m ON m.market_id = w.market_id
+       WHERE w.fixture_id = $1 AND w.wager_type = 'FOOTBALL' AND w.status = 'OPEN'
+       ORDER BY w.user_id, w.placed_at, w.wager_id
+       FOR UPDATE OF w`,
       [input.fixtureId]
     );
 
     for (const wager of wagersResult.rows) {
-      const won = wager.selection_key === input.result;
+      const outcome = resolveMarketOutcome(
+        wager.market_key,
+        wager.selection_key ?? '',
+        wager.line_x10000 === null ? null : BigInt(wager.line_x10000),
+        wager.team_key,
+        input.homeGoals,
+        input.awayGoals
+      );
       let promoCredit = 0n;
       let withdrawableCredit = 0n;
       let payout = 0n;
-      if (won) {
+      if (outcome === 'WON') {
         const stake = BigInt(wager.stake_units);
         payout = calculatePayout(stake, BigInt(wager.odds_x10000 ?? '0'));
-        const profit = payout - stake;
         promoCredit = BigInt(wager.promo_stake_units);
-        withdrawableCredit = BigInt(wager.withdrawable_stake_units) + profit;
+        withdrawableCredit = BigInt(wager.withdrawable_stake_units) + payout - stake;
+        await client.query(
+          `UPDATE users SET promo_balance = promo_balance + $2,
+               withdrawable_balance = withdrawable_balance + $3, updated_at = NOW()
+           WHERE firebase_uid = $1`,
+          [wager.user_id, promoCredit.toString(), withdrawableCredit.toString()]
+        );
+      } else if (outcome === 'PUSHED') {
+        payout = BigInt(wager.stake_units);
+        promoCredit = BigInt(wager.promo_stake_units);
+        withdrawableCredit = BigInt(wager.withdrawable_stake_units);
         await client.query(
           `UPDATE users SET promo_balance = promo_balance + $2,
                withdrawable_balance = withdrawable_balance + $3, updated_at = NOW()
@@ -494,12 +562,13 @@ export async function settleFootballFixture(
       }
       await client.query(
         `UPDATE wagers SET status = $2, payout_units = $3, settled_at = NOW() WHERE wager_id = $1`,
-        [wager.wager_id, won ? 'WON' : 'LOST', payout.toString()]
+        [wager.wager_id, outcome, payout.toString()]
       );
       await insertLedger(client, {
         userId: wager.user_id,
         wagerId: wager.wager_id,
-        type: won ? 'FOOTBALL_WIN' : 'FOOTBALL_LOSS',
+        type: outcome === 'WON' ? 'FOOTBALL_WIN'
+          : outcome === 'PUSHED' ? 'FOOTBALL_PUSH' : 'FOOTBALL_LOSS',
         promoDelta: promoCredit,
         withdrawableDelta: withdrawableCredit,
         idempotencyKey: `football:settlement:${wager.wager_id}`
@@ -514,28 +583,186 @@ export async function settleFootballFixture(
   });
 }
 
+function resolveMarketOutcome(
+  marketKey: string,
+  selectionKey: string,
+  lineX10000: bigint | null,
+  teamKey: string | null,
+  homeGoals: number,
+  awayGoals: number
+): 'WON' | 'LOST' | 'PUSHED' {
+  const result = homeGoals > awayGoals ? 'HOME' : homeGoals < awayGoals ? 'AWAY' : 'DRAW';
+  let selected = false;
+  if (marketKey === 'MATCH_RESULT') selected = selectionKey === result;
+  else if (marketKey === 'DOUBLE_CHANCE') {
+    selected = ({
+      HOME_DRAW: result === 'HOME' || result === 'DRAW',
+      HOME_AWAY: result === 'HOME' || result === 'AWAY',
+      DRAW_AWAY: result === 'DRAW' || result === 'AWAY'
+    } as Record<string, boolean>)[selectionKey] ?? false;
+  } else if (marketKey === 'DRAW_NO_BET') {
+    if (result === 'DRAW') return 'PUSHED';
+    selected = selectionKey === result;
+  } else if (marketKey === 'BOTH_TEAMS_SCORE') {
+    selected = (homeGoals > 0 && awayGoals > 0) === (selectionKey === 'YES');
+  } else if (marketKey === 'TOTALS' || marketKey === 'TEAM_TOTALS') {
+    if (lineX10000 === null) throw new Error(`${marketKey} market is missing its line.`);
+    const goals = marketKey === 'TEAM_TOTALS'
+      ? teamKey === 'HOME' ? homeGoals : teamKey === 'AWAY' ? awayGoals : null
+      : homeGoals + awayGoals;
+    if (goals === null) throw new Error('Team totals market is missing its team.');
+    const total = BigInt(goals) * MONEY_SCALE;
+    if (total === lineX10000) return 'PUSHED';
+    selected = selectionKey === 'OVER' ? total > lineX10000 : total < lineX10000;
+  } else if (marketKey === 'SPREADS') {
+    if (lineX10000 === null || (teamKey !== 'HOME' && teamKey !== 'AWAY')) {
+      throw new Error('Spread market is missing its handicap or team.');
+    }
+    const selectedScore = BigInt(teamKey === 'HOME' ? homeGoals : awayGoals) * MONEY_SCALE;
+    const opponentScore = BigInt(teamKey === 'HOME' ? awayGoals : homeGoals) * MONEY_SCALE;
+    const margin = selectedScore + lineX10000 - opponentScore;
+    if (margin === 0n) return 'PUSHED';
+    selected = margin > 0n;
+  } else {
+    throw new Error(`Unsupported settled market: ${marketKey}.`);
+  }
+  return selected ? 'WON' : 'LOST';
+}
+
+export async function cashoutFootballWager(
+  pool: Pool,
+  input: { userId: string; wagerId: string }
+): Promise<{ wager: Record<string, string | null>; payout: string }> {
+  return inTransaction(pool, async (client) => {
+    const ids = await client.query<{ fixture_id: string; market_id: string }>(
+      `SELECT fixture_id, market_id FROM wagers
+       WHERE wager_id = $1 AND user_id = $2 AND wager_type = 'FOOTBALL'`,
+      [input.wagerId, input.userId]
+    );
+    const wagerIds = ids.rows[0];
+    if (!wagerIds) throw new DomainError('Sports wager not found.', 404);
+    const fixtureResult = await client.query<{ status: string }>(
+      `SELECT status FROM visual_football_fixtures WHERE fixture_id = $1 FOR UPDATE`,
+      [wagerIds.fixture_id]
+    );
+    const fixture = fixtureResult.rows[0];
+    if (!fixture) throw new DomainError('Sports fixture not found.', 404);
+    const marketResult = await client.query<{
+      odds_x10000: string;
+      status: string;
+      odds_fresh: boolean;
+    }>(
+      `SELECT odds_x10000, status,
+              updated_at >= NOW() - INTERVAL '2 minutes' AS odds_fresh
+       FROM football_markets
+       WHERE market_id = $1 AND fixture_id = $2
+       FOR UPDATE`,
+      [wagerIds.market_id, wagerIds.fixture_id]
+    );
+    const market = marketResult.rows[0];
+    if (!market) throw new DomainError('Sports market not found.', 404);
+    const result = await client.query<WagerRow>(
+      `SELECT wager_id, user_id, wager_type, fixture_id, market_id, vfs_market_id,
+              round_id, vfs_round_id, selection_key, stake_units,
+              promo_stake_units, withdrawable_stake_units, odds_x10000,
+              auto_cashout_x10000, settled_multiplier_x10000, status,
+              payout_units, request_hash
+       FROM wagers
+       WHERE wager_id = $1 AND user_id = $2
+       FOR UPDATE`,
+      [input.wagerId, input.userId]
+    );
+    const wager = result.rows[0];
+    if (!wager) throw new DomainError('Sports wager not found.', 404);
+    if (wager.wager_type !== 'FOOTBALL' || wager.status !== 'OPEN' ||
+        wager.market_id !== wagerIds.market_id || wager.fixture_id !== wagerIds.fixture_id ||
+        market.status !== 'OPEN' || fixture.status !== 'LIVE' || !market.odds_fresh) {
+      throw new DomainError('Live cash-out is not available for this wager.', 409);
+    }
+
+    const stake = BigInt(wager.stake_units);
+    const initialOdds = BigInt(wager.odds_x10000 ?? '0');
+    const currentOdds = BigInt(market.odds_x10000);
+    if (initialOdds < MONEY_SCALE || currentOdds < MONEY_SCALE) {
+      throw new Error('Stored football odds are invalid for cash-out.');
+    }
+    const payout = (stake * initialOdds / currentOdds) * 98n / 100n;
+    if (payout <= 0n) {
+      throw new DomainError('The current cash-out value is below the minimum payable unit.', 409);
+    }
+    const promoStake = BigInt(wager.promo_stake_units);
+    const withdrawableStake = BigInt(wager.withdrawable_stake_units);
+    const promoCredit = payout > stake
+      ? promoStake
+      : (payout * promoStake) / stake;
+    const withdrawableCredit = payout - promoCredit;
+    await client.query(
+      `UPDATE users SET promo_balance = promo_balance + $2,
+           withdrawable_balance = withdrawable_balance + $3, updated_at = NOW()
+       WHERE firebase_uid = $1`,
+      [wager.user_id, promoCredit.toString(), withdrawableCredit.toString()]
+    );
+    const updated = await client.query<WagerRow>(
+      `UPDATE wagers SET status = 'CASHED_OUT', payout_units = $2, settled_at = NOW()
+       WHERE wager_id = $1
+       RETURNING wager_id, user_id, wager_type, fixture_id, market_id, vfs_market_id,
+                 round_id, vfs_round_id, selection_key, stake_units, promo_stake_units,
+                 withdrawable_stake_units, odds_x10000, auto_cashout_x10000,
+                 settled_multiplier_x10000, status, payout_units, request_hash`,
+      [wager.wager_id, payout.toString()]
+    );
+    const settled = updated.rows[0];
+    if (!settled) throw new Error('Sports cash-out was not recorded.');
+    await insertLedger(client, {
+      userId: wager.user_id,
+      wagerId: wager.wager_id,
+      type: 'FOOTBALL_CASHOUT',
+      promoDelta: promoCredit,
+      withdrawableDelta: withdrawableCredit,
+      idempotencyKey: `football:cashout:${wager.wager_id}`
+    });
+    return { wager: wagerResponse(settled), payout: formatUnits(payout) };
+  });
+}
+
 export async function settleVirtualFootballWagers(
   client: PoolClient,
   roundId: string,
-  result: 'HOME' | 'DRAW' | 'AWAY'
+  homeGoals: number,
+  awayGoals: number
 ): Promise<number> {
-  const wagersResult = await client.query<WagerRow>(
-    `SELECT wager_id, user_id, wager_type, fixture_id, market_id, round_id, vfs_round_id,
-            selection_key, stake_units, promo_stake_units, withdrawable_stake_units,
-            odds_x10000, auto_cashout_x10000, status, payout_units, request_hash
-     FROM wagers
-     WHERE vfs_round_id = $1 AND wager_type = 'VFS' AND status = 'OPEN'
-     ORDER BY user_id, placed_at, wager_id
-     FOR UPDATE`,
+  const wagersResult = await client.query<WagerRow & {
+    market_key: string;
+    line_x10000: string | null;
+    team_key: string | null;
+  }>(
+    `SELECT w.wager_id, w.user_id, w.wager_type, w.fixture_id, w.market_id, w.round_id, w.vfs_round_id,
+            w.vfs_market_id,
+            w.selection_key, w.stake_units, w.promo_stake_units, w.withdrawable_stake_units,
+            w.odds_x10000, w.auto_cashout_x10000, w.status, w.payout_units, w.request_hash,
+            m.market_key, m.line_x10000, m.team_key
+     FROM wagers w
+     JOIN vfs_markets m ON m.vfs_market_id = w.vfs_market_id
+     WHERE w.vfs_round_id = $1 AND w.wager_type = 'VFS' AND w.status = 'OPEN'
+     ORDER BY w.user_id, w.placed_at, w.wager_id
+     FOR UPDATE OF w`
+    ,
     [roundId]
   );
 
   for (const wager of wagersResult.rows) {
-    const won = wager.selection_key === result;
+    const outcome = resolveMarketOutcome(
+      wager.market_key,
+      wager.selection_key ?? '',
+      wager.line_x10000 === null ? null : BigInt(wager.line_x10000),
+      wager.team_key,
+      homeGoals,
+      awayGoals
+    );
     let promoCredit = 0n;
     let withdrawableCredit = 0n;
     let payout = 0n;
-    if (won) {
+    if (outcome === 'WON') {
       const stake = BigInt(wager.stake_units);
       payout = calculatePayout(stake, BigInt(wager.odds_x10000 ?? '0'));
       promoCredit = BigInt(wager.promo_stake_units);
@@ -546,15 +773,25 @@ export async function settleVirtualFootballWagers(
          WHERE firebase_uid = $1`,
         [wager.user_id, promoCredit.toString(), withdrawableCredit.toString()]
       );
+    } else if (outcome === 'PUSHED') {
+      payout = BigInt(wager.stake_units);
+      promoCredit = BigInt(wager.promo_stake_units);
+      withdrawableCredit = BigInt(wager.withdrawable_stake_units);
+      await client.query(
+        `UPDATE users SET promo_balance = promo_balance + $2,
+             withdrawable_balance = withdrawable_balance + $3, updated_at = NOW()
+         WHERE firebase_uid = $1`,
+        [wager.user_id, promoCredit.toString(), withdrawableCredit.toString()]
+      );
     }
     await client.query(
       `UPDATE wagers SET status = $2, payout_units = $3, settled_at = NOW() WHERE wager_id = $1`,
-      [wager.wager_id, won ? 'WON' : 'LOST', payout.toString()]
+      [wager.wager_id, outcome, payout.toString()]
     );
     await insertLedger(client, {
       userId: wager.user_id,
       wagerId: wager.wager_id,
-      type: won ? 'VFS_WIN' : 'VFS_LOSS',
+      type: outcome === 'WON' ? 'VFS_WIN' : outcome === 'PUSHED' ? 'VFS_PUSH' : 'VFS_LOSS',
       promoDelta: promoCredit,
       withdrawableDelta: withdrawableCredit,
       idempotencyKey: `vfs:settlement:${wager.wager_id}`

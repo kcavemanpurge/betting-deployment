@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Pool } from 'pg';
 import {
+  DomainError,
+  cashoutFootballWager,
   calculatePayout,
   formatUnits,
   INITIAL_PROMO_UNITS,
   multiplierForElapsedMs,
   parseUnits,
+  settleFootballFixture,
   validateIdempotencyKey
 } from './settlement.js';
 import { deriveCrashMultiplierX10000 } from './aviatorWorker.js';
@@ -108,6 +111,48 @@ test('soccer feed ignores malformed events and incomplete 1X2 markets', () => {
   assert.equal(normalizeFootballEvent({}, supportedLeagues[0].name), null);
 });
 
+test('sports feed normalizes totals, spreads, team totals, and both-teams-score markets', () => {
+  const event = normalizeFootballEvent({
+    id: 'multi-market-event',
+    home_team: 'Home FC',
+    away_team: 'Away FC',
+    commence_time: new Date(Date.now() + 60 * 60_000).toISOString(),
+    bookmakers: [{
+      markets: [
+        { key: 'totals', outcomes: [
+          { name: 'Over', point: 2.5, price: 1.9 },
+          { name: 'Under', point: 2.5, price: 1.95 }
+        ] },
+        { key: 'spreads', outcomes: [
+          { name: 'Home FC', point: -0.5, price: 2.05 },
+          { name: 'Away FC', point: 0.5, price: 1.85 }
+        ] },
+        { key: 'team_totals', outcomes: [
+          { name: 'Over', description: 'Home FC', point: 1.5, price: 2.2 },
+          { name: 'Under', description: 'Home FC', point: 1.5, price: 1.7 }
+        ] },
+        { key: 'btts', outcomes: [
+          { name: 'Yes', price: 1.8 },
+          { name: 'No', price: 2.0 }
+        ] }
+      ]
+    }]
+  }, 'Premier League');
+
+  assert.equal(event?.markets.length, 8);
+  assert.ok(event?.markets.some((market) =>
+    market.marketKey === 'TOTALS' && market.selectionKey === 'OVER' && market.lineX10000 === '25000'
+  ));
+  assert.ok(event?.markets.some((market) =>
+    market.marketKey === 'SPREADS' && market.selectionKey === 'HOME' &&
+    market.lineX10000 === '-5000' && market.teamKey === 'HOME'
+  ));
+  assert.ok(event?.markets.some((market) =>
+    market.marketKey === 'TEAM_TOTALS' && market.teamKey === 'HOME'
+  ));
+  assert.ok(event?.markets.some((market) => market.marketKey === 'BOTH_TEAMS_SCORE'));
+});
+
 test('football feed requests the correct league and persists fixtures with all three markets', async () => {
   const statements: string[] = [];
   const client = {
@@ -129,7 +174,8 @@ test('football feed requests the correct league and persists fixtures with all t
       const url = new URL(String(input));
       assert.equal(url.pathname, '/v4/sports/soccer_epl/odds/');
       assert.equal(url.searchParams.get('apiKey'), 'test-key-not-real');
-      assert.equal(url.searchParams.get('markets'), 'h2h');
+      assert.equal(url.searchParams.get('markets'),
+        'h2h,totals,spreads,team_totals,btts,double_chance,draw_no_bet');
       return new Response(JSON.stringify([{
         id: 'feed-event-789',
         home_team: 'Home FC',
@@ -172,6 +218,176 @@ test('withdrawal validation enforces the minimum and canonical Solana public-key
   assert.throws(() => validateSolanaAddress('not-a-solana-address'));
 });
 
+test('sports settlement resolves totals and returns stake for a pushed line', async () => {
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  const wagers = [
+    {
+      wager_id: 'wager-over',
+      user_id: 'user-1',
+      wager_type: 'FOOTBALL',
+      fixture_id: 'fixture-1',
+      market_id: 'market-over',
+      vfs_market_id: null,
+      round_id: null,
+      vfs_round_id: null,
+      selection_key: 'OVER',
+      stake_units: '10000',
+      promo_stake_units: '10000',
+      withdrawable_stake_units: '0',
+      odds_x10000: '20000',
+      auto_cashout_x10000: null,
+      settled_multiplier_x10000: null,
+      status: 'OPEN',
+      payout_units: '0',
+      request_hash: 'hash-over',
+      market_key: 'TOTALS',
+      line_x10000: '25000',
+      team_key: null
+    },
+    {
+      wager_id: 'wager-push',
+      user_id: 'user-1',
+      wager_type: 'FOOTBALL',
+      fixture_id: 'fixture-1',
+      market_id: 'market-push',
+      vfs_market_id: null,
+      round_id: null,
+      vfs_round_id: null,
+      selection_key: 'UNDER',
+      stake_units: '10000',
+      promo_stake_units: '0',
+      withdrawable_stake_units: '10000',
+      odds_x10000: '20000',
+      auto_cashout_x10000: null,
+      settled_multiplier_x10000: null,
+      status: 'OPEN',
+      payout_units: '0',
+      request_hash: 'hash-push',
+      market_key: 'TOTALS',
+      line_x10000: '30000',
+      team_key: null
+    }
+  ];
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('FROM visual_football_fixtures WHERE fixture_id')) {
+        return {
+          rows: [{
+            fixture_id: 'fixture-1',
+            status: 'LIVE',
+            result_selection: null,
+            home_score: null,
+            away_score: null,
+            settlement_idempotency_key: null,
+            settlement_request_hash: null
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('FROM wagers w') && sql.includes('JOIN football_markets')) {
+        return { rows: wagers, rowCount: wagers.length };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+
+  const result = await settleFootballFixture(pool, {
+    fixtureId: 'fixture-1',
+    homeGoals: 2,
+    awayGoals: 1,
+    adminUid: 'admin-1',
+    idempotencyKey: 'fixture-score-1234'
+  });
+
+  assert.equal(result.settledWagers, 2);
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes("SET status = $2, payout_units = $3") &&
+    values?.[0] === 'wager-over' && values?.[1] === 'WON'
+  ));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes("SET status = $2, payout_units = $3") &&
+    values?.[0] === 'wager-push' && values?.[1] === 'PUSHED' && values?.[2] === '10000'
+  ));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'FOOTBALL_PUSH'
+  ));
+});
+
+test('sports cashout credits the server-calculated offer and records its ledger entry', async () => {
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  const wager = {
+    wager_id: 'wager-cashout',
+    user_id: 'user-1',
+    wager_type: 'FOOTBALL',
+    fixture_id: 'fixture-1',
+    market_id: 'market-1',
+    vfs_market_id: null,
+    round_id: null,
+    vfs_round_id: null,
+    selection_key: 'HOME',
+    stake_units: '100000',
+    promo_stake_units: '50000',
+    withdrawable_stake_units: '50000',
+    odds_x10000: '20000',
+    auto_cashout_x10000: null,
+    settled_multiplier_x10000: null,
+    status: 'OPEN',
+    payout_units: '0',
+    request_hash: 'hash',
+    current_odds_x10000: '15000',
+    market_status: 'OPEN',
+    fixture_status: 'LIVE',
+    odds_fresh: true
+  };
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('SELECT fixture_id, market_id FROM wagers')) {
+        return { rows: [{ fixture_id: 'fixture-1', market_id: 'market-1' }], rowCount: 1 };
+      }
+      if (sql.includes('FROM wagers') && sql.includes('FOR UPDATE')) {
+        return { rows: [wager], rowCount: 1 };
+      }
+      if (sql.includes('FROM visual_football_fixtures')) {
+        return { rows: [{ status: 'LIVE' }], rowCount: 1 };
+      }
+      if (sql.includes('FROM football_markets')) {
+        return {
+          rows: [{ odds_x10000: '15000', status: 'OPEN', odds_fresh: true }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes("UPDATE wagers SET status = 'CASHED_OUT'")) {
+        return {
+          rows: [{ ...wager, status: 'CASHED_OUT', payout_units: values?.[1] as string }],
+          rowCount: 1
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+
+  const result = await cashoutFootballWager(pool, {
+    userId: 'user-1',
+    wagerId: 'wager-cashout'
+  });
+
+  assert.equal(result.payout, '13.0666');
+  assert.equal(result.wager.status, 'CASHED_OUT');
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('UPDATE users SET promo_balance') &&
+    values?.[1] === '50000' && values?.[2] === '80666'
+  ));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'FOOTBALL_CASHOUT'
+  ));
+});
+
 test('withdrawal reserves only withdrawable funds in a serializable ledger transaction', async () => {
   const statements: Array<{ sql: string; values?: unknown[] }> = [];
   const client = {
@@ -190,6 +406,7 @@ test('withdrawal reserves only withdrawable funds in a serializable ledger trans
         };
       }
       if (sql.includes('SELECT withdrawal_id')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM kyc_submissions')) return { rows: [{ status: 'APPROVED' }], rowCount: 1 };
       if (sql.includes('SELECT withdrawable_balance')) {
         return { rows: [{ withdrawable_balance: '2000000' }], rowCount: 1 };
       }
@@ -231,4 +448,42 @@ test('withdrawal reserves only withdrawable funds in a serializable ledger trans
   const ledger = statements.find(({ sql }) => sql.includes('INSERT INTO ledger_entries'));
   assert.equal(ledger?.values?.[1], '-1000000');
   assert.ok(statements.some(({ sql }) => sql === 'COMMIT'));
+});
+
+test('withdrawal requests are rejected until the latest KYC submission is approved', async () => {
+  const statements: string[] = [];
+  const client = {
+    async query(sql: string) {
+      statements.push(sql);
+      if (sql.includes('INSERT INTO users')) return { rows: [], rowCount: 0 };
+      if (sql.includes('UPDATE users SET email')) {
+        return {
+          rows: [{
+            firebase_uid: 'user-unverified',
+            email: 'user@example.test',
+            promo_balance: '10000000',
+            withdrawable_balance: '2000000'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('SELECT withdrawal_id')) return { rows: [], rowCount: 0 };
+      if (sql.includes('FROM kyc_submissions')) return { rows: [], rowCount: 0 };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+  await assert.rejects(
+    requestWithdrawal(pool, {
+      identity: { uid: 'user-unverified', email: 'user@example.test' },
+      amount: '100.0000',
+      destinationAddress: OFFICIAL_SOLANA_USDT_MINT,
+      idempotencyKey: 'withdrawal-kyc-1'
+    }),
+    (error: unknown) => error instanceof DomainError && error.statusCode === 403
+  );
+  assert.ok(!statements.some((sql) => sql.includes('SELECT withdrawable_balance')));
+  assert.ok(!statements.some((sql) => sql.includes('INSERT INTO withdrawal_requests')));
+  assert.ok(statements.includes('ROLLBACK'));
 });

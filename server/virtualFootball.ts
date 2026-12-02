@@ -36,6 +36,118 @@ export interface SimulatedMatch {
   simulated_at: Date;
 }
 
+export interface VirtualFootballMarketQuote {
+  marketKey: 'MATCH_RESULT' | 'DOUBLE_CHANCE' | 'TOTALS' | 'BOTH_TEAMS_SCORE' | 'TEAM_TOTALS';
+  selectionKey: 'HOME' | 'DRAW' | 'AWAY' | 'OVER' | 'UNDER' | 'YES' | 'NO' |
+    'HOME_DRAW' | 'HOME_AWAY' | 'DRAW_AWAY';
+  lineX10000: number | null;
+  teamKey: 'HOME' | 'AWAY' | null;
+  oddsX10000: bigint;
+}
+
+function expectedGoals(homeRating: number, awayRating: number): { home: number; away: number } {
+  const ratingDifference = homeRating - awayRating;
+  return {
+    home: Math.max(0.2, Math.min(4, 1.45 + ratingDifference * 0.02)),
+    away: Math.max(0.2, Math.min(4, 1.1 - ratingDifference * 0.02))
+  };
+}
+
+function goalDistribution(lambda: number): number[] {
+  const probabilities = [Math.exp(-lambda)];
+  for (let goals = 1; goals <= 12; goals += 1) {
+    probabilities.push((probabilities[goals - 1] ?? 0) * lambda / goals);
+  }
+  const remainder = Math.max(0, 1 - probabilities.reduce((total, probability) => total + probability, 0));
+  probabilities[12] = (probabilities[12] ?? 0) + remainder;
+  return probabilities;
+}
+
+function quoteFromProbability(probability: number): bigint {
+  if (!Number.isFinite(probability) || probability <= 0 || probability > 1) {
+    throw new Error('Virtual market probability must be between zero and one.');
+  }
+  return BigInt(Math.max(10_000, Math.ceil(Math.min(1_000, 1.08 / probability) * 10_000)));
+}
+
+export function generateVirtualFootballMarkets(
+  homeRating: number,
+  awayRating: number
+): VirtualFootballMarketQuote[] {
+  if (!Number.isSafeInteger(homeRating) || !Number.isSafeInteger(awayRating)) {
+    throw new Error('Team simulation ratings must be integers.');
+  }
+  const expected = expectedGoals(homeRating, awayRating);
+  const homeDistribution = goalDistribution(expected.home);
+  const awayDistribution = goalDistribution(expected.away);
+  const outcomes: Array<{ home: number; away: number; probability: number }> = [];
+  for (let home = 0; home < homeDistribution.length; home += 1) {
+    for (let away = 0; away < awayDistribution.length; away += 1) {
+      outcomes.push({
+        home,
+        away,
+        probability: (homeDistribution[home] ?? 0) * (awayDistribution[away] ?? 0)
+      });
+    }
+  }
+  const probability = (select: (score: typeof outcomes[number]) => boolean): number =>
+    outcomes.reduce((total, score) => total + (select(score) ? score.probability : 0), 0);
+  const market = (
+    marketKey: VirtualFootballMarketQuote['marketKey'],
+    selectionKey: VirtualFootballMarketQuote['selectionKey'],
+    oddsProbability: number,
+    lineX10000: number | null = null,
+    teamKey: VirtualFootballMarketQuote['teamKey'] = null
+  ): VirtualFootballMarketQuote => ({
+    marketKey,
+    selectionKey,
+    oddsX10000: quoteFromProbability(oddsProbability),
+    lineX10000,
+    teamKey
+  });
+  const homeWin = probability((score) => score.home > score.away);
+  const draw = probability((score) => score.home === score.away);
+  const awayWin = probability((score) => score.home < score.away);
+  const markets = [
+    market('MATCH_RESULT', 'HOME', homeWin),
+    market('MATCH_RESULT', 'DRAW', draw),
+    market('MATCH_RESULT', 'AWAY', awayWin),
+    market('DOUBLE_CHANCE', 'HOME_DRAW', homeWin + draw),
+    market('DOUBLE_CHANCE', 'HOME_AWAY', homeWin + awayWin),
+    market('DOUBLE_CHANCE', 'DRAW_AWAY', draw + awayWin)
+  ];
+
+  for (const line of [0.5, 1.5, 2.5, 3.5, 4.5]) {
+    const lineX10000 = Math.round(line * 10_000);
+    const over = probability((score) => score.home + score.away > line);
+    markets.push(
+      market('TOTALS', 'OVER', over, lineX10000),
+      market('TOTALS', 'UNDER', 1 - over, lineX10000)
+    );
+  }
+
+  const bothTeamsScore = probability((score) => score.home > 0 && score.away > 0);
+  markets.push(
+    market('BOTH_TEAMS_SCORE', 'YES', bothTeamsScore),
+    market('BOTH_TEAMS_SCORE', 'NO', 1 - bothTeamsScore)
+  );
+
+  for (const teamKey of ['HOME', 'AWAY'] as const) {
+    for (const line of [0.5, 1.5, 2.5]) {
+      const lineX10000 = Math.round(line * 10_000);
+      const over = probability((score) =>
+        (teamKey === 'HOME' ? score.home : score.away) > line
+      );
+      markets.push(
+        market('TEAM_TOTALS', 'OVER', over, lineX10000, teamKey),
+        market('TEAM_TOTALS', 'UNDER', 1 - over, lineX10000, teamKey)
+      );
+    }
+  }
+  if (markets.length !== 30) throw new Error('The virtual football market catalog must contain 30 selections.');
+  return markets;
+}
+
 function poisson(lambda: number, random: () => number): number {
   const threshold = Math.exp(-lambda);
   let product = 1;
@@ -59,12 +171,10 @@ export function simulateScore(
   if (!Number.isSafeInteger(homeRating) || !Number.isSafeInteger(awayRating)) {
     throw new Error('Team simulation ratings must be integers.');
   }
-  const ratingDifference = homeRating - awayRating;
-  const homeExpectedGoals = Math.max(0.2, Math.min(4, 1.45 + ratingDifference * 0.02));
-  const awayExpectedGoals = Math.max(0.2, Math.min(4, 1.1 - ratingDifference * 0.02));
+  const expected = expectedGoals(homeRating, awayRating);
   return {
-    homeGoals: poisson(homeExpectedGoals, random),
-    awayGoals: poisson(awayExpectedGoals, random)
+    homeGoals: poisson(expected.home, random),
+    awayGoals: poisson(expected.away, random)
   };
 }
 
