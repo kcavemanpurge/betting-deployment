@@ -27,7 +27,7 @@ Configure runtime entries in **Render Dashboard → sovereign-bet-api → Enviro
 | `VAPID_PRIVATE_KEY` | Optional; required with `VAPID_PUBLIC_KEY` for Web Push notifications | URL-safe Base64-encoded 32-byte private key; secret, never expose to frontend | Render service Environment as a secret; local private `.env` | `server/adminPushService.ts` |
 | `VAPID_SUBJECT` | Optional unless VAPID keys are configured | `mailto:admin@example.com` or an HTTPS contact URL | Render service Environment; local `.env` | `server/adminPushService.ts` |
 | `AVIATOR_GROWTH_RATE` | Optional; defaults to `0.06` | Finite number greater than `0` and at most `0.5`; example `0.06` | Render service Environment or local `.env` | `server/index.ts`, `server/aviatorWorker.ts` |
-| `AVIATOR_BETTING_WINDOW_MS` | Optional; defaults to `120000` ms | Positive integer milliseconds; example `120000` | Render service Environment or local `.env` | `server/aviatorWorker.ts` |
+| `AVIATOR_BETTING_WINDOW_MS` | Optional; defaults to `10000` ms (10 seconds) | Positive integer milliseconds; example `10000` | Render service Environment or local `.env` | `server/aviatorWorker.ts` |
 | `AVIATOR_TICK_INTERVAL_MS` | Optional; defaults to `250` ms | Positive integer milliseconds; example `250` | Render service Environment or local `.env` | `server/aviatorWorker.ts` |
 | `AVIATOR_MAX_MULTIPLIER` | Optional; defaults to `100` in code; values are capped at `1000` | Positive number; example `100` | Render service Environment or local `.env` | `server/aviatorWorker.ts` |
 

@@ -283,7 +283,8 @@ body { background: #090c10; }
 .cashout-button:disabled { opacity: .5; cursor: not-allowed; }
 .account-grid strong { font-size: 14px; }
 .aviator-heading-actions { display: flex; align-items: center; gap: 9px; }
-.aviator-heading-actions .icon-button { min-height: 31px; white-space: nowrap; }
+.aviator-round-label { border-color: #315d4a; color: #8ce2b5; }
+.aviator-flight-state { color: var(--text); font: 9px var(--mono); letter-spacing: .08em; }
 .withdrawal-form { margin-top: 18px; padding-top: 16px; display: grid; gap: 9px; border-top: 1px solid var(--line); }
 .withdrawal-heading, .ledger-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .withdrawal-heading { margin-bottom: 3px; }
@@ -466,12 +467,200 @@ body { background: #090c10; }
   font: 10px var(--mono);
 }
 .event-filters select:focus { outline: 1px solid var(--cyan); }
-.vfs-display-controls { display: flex; flex-wrap: wrap; gap: 6px; }
-.vfs-display-controls .button { min-height: 34px; padding: 0 9px; font-size: 8px; }
-.vfs-panel > .small-note { margin: -5px 0 10px; font-size: 8px; }
-.vfs-round-card .event-topline span:last-child { text-align: right; }
-.vfs-result-line { margin: 10px 0 0; color: var(--cyan); font: 8px var(--mono); }
-.vfs-market-options .market-option { min-height: 38px; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.vfs-panel { overflow: hidden; }
+.vfs-panel > .panel-heading { margin-bottom: 10px; }
+.vfs-matchday-bar {
+  min-height: 48px;
+  margin: 0 -17px 12px;
+  padding: 8px 17px;
+  display: grid;
+  grid-template-columns: auto minmax(150px, 1fr) minmax(120px, .7fr) auto;
+  align-items: center;
+  gap: 8px;
+  background: #174e70;
+  color: #f5fbff;
+}
+.vfs-season-tag { color: #d9eefa; font: 700 9px var(--mono); white-space: nowrap; }
+.vfs-matchday-bar label { min-width: 0; }
+.vfs-matchday-bar select {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 9px;
+  border: 1px solid #ffffff42;
+  border-radius: 4px;
+  background: #ffffff12;
+  color: #fff;
+  font-size: 10px;
+}
+.vfs-matchday-bar option, .vfs-matchday-bar optgroup { background: #fff; color: #15252f; }
+.vfs-matchday-bar select:disabled { opacity: .7; }
+.vfs-matchday-clock {
+  min-width: 74px;
+  color: #fff;
+  font: 700 9px var(--mono);
+  text-align: right;
+  white-space: nowrap;
+}
+.vfs-message { margin-bottom: 8px; }
+#vfs-sign-in { margin-bottom: 8px; }
+.vfs-market-tabs {
+  margin: 0 0 10px;
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.vfs-market-tabs button {
+  min-height: 34px;
+  padding: 0 10px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-strong);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+.vfs-market-tabs button[aria-selected="true"] {
+  border-color: #43835d;
+  background: #1c563a;
+  color: #fff;
+}
+.vfs-market-tabs button:focus-visible,
+.vfs-bottom-nav button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.vfs-round-card {
+  padding: 10px;
+  display: grid;
+  grid-template-columns: minmax(130px, .85fr) minmax(190px, 1.15fr);
+  align-items: center;
+  gap: 12px;
+  border-color: #d7dde0;
+  border-radius: 5px;
+  background: #f1f3f4;
+  color: #28333a;
+}
+.vfs-team-stack { min-width: 0; display: grid; gap: 8px; }
+.vfs-team-row { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.vfs-team-row strong { overflow-wrap: anywhere; color: #27343a; font-size: 11px; }
+.vfs-form-dots { flex: 0 0 auto; display: inline-flex; gap: 3px; }
+.vfs-form-dots i { width: 7px; height: 7px; display: block; border-radius: 50%; background: #aab3b7; }
+.vfs-form-dots .form-w { background: #299750; }
+.vfs-form-dots .form-d { background: #e7b13c; }
+.vfs-form-dots .form-l { background: #c64a4a; }
+.vfs-form-dots .form-unknown { background: #b7c0c4; }
+.vfs-matchday-meta { min-width: 0; display: grid; grid-template-columns: 1fr; gap: 5px; }
+.vfs-match-status { color: #59676d; font: 8px var(--mono); }
+.vfs-outcome-odds { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.vfs-market-option {
+  min-width: 0;
+  min-height: 37px;
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+  border: 1px solid #e1e4e6;
+  border-radius: 3px;
+  background: #e6e8e9;
+  color: #435157;
+  font: 9px var(--mono);
+}
+.vfs-market-option:hover, .vfs-market-option[aria-pressed="true"] {
+  border-color: #398859;
+  background: #d9efe0;
+  color: #14562c;
+}
+.vfs-market-option strong { color: #263b30; font: 700 10px var(--mono); }
+.vfs-market-option:disabled { cursor: not-allowed; opacity: .55; }
+.vfs-market-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vfs-market-details { grid-column: 1 / -1; }
+.vfs-market-details-toggle {
+  padding: 7px 8px;
+  border: 1px solid #d8dfe1;
+  border-radius: 3px;
+  color: #28603e;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 700;
+}
+.vfs-detail-odds { margin-top: 6px; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); }
+.vfs-live-tag { color: #147340; font: 700 9px var(--mono); }
+.vfs-live-score { color: #27343a; font: 700 16px var(--mono); }
+.vfs-highlight-button {
+  justify-self: start;
+  padding: 6px 9px;
+  border: 1px solid #b8c6cc;
+  border-radius: 3px;
+  background: #fff;
+  color: #2b3c44;
+  font-size: 9px;
+  font-weight: 700;
+}
+.vfs-quick-picks {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel-strong);
+}
+.vfs-quick-picks > p { margin: 0 0 10px; color: var(--muted); font-size: 10px; }
+.vfs-quick-pick-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.vfs-quick-pick-buttons button {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #e8ebec;
+  color: #265a3b;
+  font-size: 10px;
+  font-weight: 700;
+}
+.vfs-quick-pick-buttons button:disabled { cursor: not-allowed; opacity: .5; }
+.vfs-place-bet { width: 100%; margin-top: 10px; min-height: 42px; background: #237b4d; color: #fff; }
+.vfs-panel > .small-note { margin: 8px 0 10px; font-size: 8px; }
+.vfs-bottom-nav {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  margin: 12px -17px -17px;
+  padding: 6px 8px max(6px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid #d8dfe1;
+  background: #fff;
+  box-shadow: 0 -4px 14px #00000012;
+}
+.vfs-bottom-nav button {
+  min-height: 43px;
+  border: 0;
+  background: transparent;
+  color: #778184;
+  font-size: 9px;
+  font-weight: 700;
+}
+.vfs-bottom-nav button[aria-selected="true"] { color: #236942; }
+.vfs-bottom-nav button span {
+  margin-left: 3px;
+  padding: 2px 5px;
+  border-radius: 10px;
+  background: #e8f4ec;
+  color: #267045;
+  font: 8px var(--mono);
+}
+.vfs-matchday { padding: 0; display: block; border: 0; background: transparent; }
+.vfs-matchday-heading, .vfs-results-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.vfs-matchday-heading strong, .vfs-results-heading strong { color: #d7ffe9; font: 9px var(--mono); }
+.vfs-matchday-heading span, .vfs-results-heading span { color: var(--muted); font: 8px var(--mono); }
+.vfs-results { display: grid; gap: 10px; }
+.vfs-results-heading { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.vfs-matchday-bar + .vfs-message { color: var(--muted); }
 
 @media (max-width: 900px) {
   .hub-destinations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -479,14 +668,32 @@ body { background: #090c10; }
 @media (max-width: 680px) {
   .hub-destinations { grid-template-columns: 1fr 1fr; }
   .event-filters { grid-template-columns: 1fr; }
-  .vfs-display-controls { width: 100%; }
-  .vfs-display-controls .button { flex: 1 1 auto; }
+  .vfs-matchday-bar {
+    margin-inline: -12px;
+    padding-inline: 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .vfs-season-tag { grid-column: 1; }
+  .vfs-league-select-wrap { grid-column: 1; }
+  .vfs-matchday-select-wrap { grid-column: 1; }
+  .vfs-matchday-clock { grid-column: 2; grid-row: 1 / span 3; }
+  .vfs-round-card { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .vfs-matchday-meta { grid-template-columns: minmax(0, 1fr); }
+  .vfs-market-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .vfs-detail-odds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vfs-bottom-nav { margin-inline: -12px; margin-bottom: -12px; }
 }
 @media (max-width: 420px) {
   .hub-destinations { grid-template-columns: 1fr; }
   .hub-card { min-height: 135px; }
   .hub-status-row { gap: 8px 12px; font-size: 7px; }
   .round-details-note { font-size: 7px; text-align: right; }
+  .vfs-panel { padding: 10px; }
+  .vfs-matchday-bar { margin-inline: -10px; padding-inline: 10px; }
+  .vfs-market-tabs button { padding-inline: 8px; font-size: 8px; }
+  .vfs-round-card { padding: 8px; }
+  .vfs-team-row strong { font-size: 10px; }
+  .vfs-bottom-nav { margin-inline: -10px; margin-bottom: -10px; }
 }
 
 .aviator-play-layout {

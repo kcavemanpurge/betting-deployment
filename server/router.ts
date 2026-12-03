@@ -517,10 +517,10 @@ export function createApiRouter(
          ) vm ON TRUE
          LEFT JOIN recent_settled recent ON recent.round_id = r.round_id
          WHERE r.status IN ('BETTING', 'RUNNING')
-            OR (r.status = 'SETTLED' AND recent.result_rank <= 10)
+            OR (r.status = 'SETTLED' AND recent.result_rank <= 100)
          ORDER BY CASE WHEN r.status IN ('BETTING', 'RUNNING') THEN 0 ELSE 1 END,
                   r.league_code, r.matchday_number, r.betting_closes_at, r.home_team
-         LIMIT 300`
+         LIMIT 700`
       );
       res.json({
         server_epoch_ms: Date.now(),

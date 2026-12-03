@@ -37,18 +37,21 @@ let virtualFootballState = { leagues: [], matches: [], rounds: [] };
 let virtualFootballRequesting = false;
 let virtualFootballPolling = false;
 let activeVfsRound = null;
-let vfsDisplayMode = 'watch';
-let vfsFastView = false;
+let activeVfsLeagueCode = null;
+let activeVfsMatchdayId = null;
+let expandedVfsRoundId = null;
+let vfsDisplayMode = 'matches';
+let vfsMarketCategory = 'MATCH_RESULT';
+let vfsLeagueOptionSignature = null;
+let vfsMatchdayOptionSignature = null;
 let serverClockOffset = 0;
-let audioEnabled = false;
-let fxContext = null;
 
 const elements = {
   accountMessage: byId('account-message'),
   headerWithdrawable: byId('header-withdrawable'),
   accountPromo: byId('account-promo'),
   accountWithdrawable: byId('account-withdrawable'),
-  flightMode: byId('flight-mode'),
+  aviatorRoundLabel: byId('aviator-round-label'),
   aviatorStatus: byId('aviator-status'),
   currentMultiplier: byId('current-multiplier'),
   multiplierLabel: byId('multiplier-label'),
@@ -146,7 +149,6 @@ const elements = {
   refreshKycQueue: byId('refresh-kyc-queue'),
   serverClock: byId('server-clock'),
   railClock: byId('rail-clock'),
-  audioToggle: byId('audio-toggle'),
   rightRail: document.querySelector('.right-rail'),
   railTabBetslip: byId('slip-tab-betslip'),
   railTabMyBets: byId('slip-tab-my-bets'),
@@ -157,17 +159,22 @@ const elements = {
   hotMatchesList: byId('hot-matches-list'),
   vfsEvents: byId('vfs-events'),
   vfsEmpty: byId('vfs-empty'),
+  vfsTitle: byId('vfs-title'),
   vfsCount: byId('vfs-count'),
+  vfsLeagueSelect: byId('vfs-league-select'),
+  vfsSeasonTag: byId('vfs-season-tag'),
+  vfsMatchdaySelect: byId('vfs-matchday-select'),
+  vfsMatchdayClock: byId('vfs-matchday-clock'),
+  vfsLiveCount: byId('vfs-live-count'),
   vfsSignIn: byId('vfs-sign-in'),
   vfsMessage: byId('vfs-message'),
-  vfsWatchMode: byId('vfs-watch-mode'),
-  vfsScoresMode: byId('vfs-scores-mode'),
-  vfsResultsMode: byId('vfs-results-mode'),
-  vfsFastMode: byId('vfs-fast-mode'),
+  vfsMarketTabs: byId('vfs-market-tabs'),
+  vfsQuickPicks: byId('vfs-quick-picks'),
+  vfsPlaceBet: byId('vfs-place-bet'),
+  vfsTableLeague: byId('vfs-table-league'),
   leagueCatalog: byId('league-catalog'),
   leagueSource: byId('league-source'),
   leagueSourceEmpty: byId('league-source-empty'),
-  vfsResults: byId('vfs-results'),
   practiceStatus: byId('practice-status'),
   practiceMatch: byId('practice-match'),
   practiceHomeName: byId('practice-home-name'),
@@ -305,8 +312,7 @@ function renderFlight(round) {
   previewMode = false;
   const status = String(round.status ?? 'WAITING').toUpperCase();
   const multiplier = Number(round.multiplier);
-  elements.flightMode.textContent = 'SERVER ROUND';
-  elements.flightMode.classList.remove('preview-chip');
+  elements.aviatorRoundLabel.textContent = 'ROUND';
   elements.aviatorStatus.textContent = status;
   elements.roundId.textContent = round.roundId ?? '—';
   elements.bettingWindow.textContent = status === 'BETTING' && round.bettingClosesAt
@@ -475,8 +481,7 @@ function renderFlightPreview(timestamp) {
   const isFlying = flightElapsed > 0 && flightElapsed < previewFlightMs;
   const isEnded = flightElapsed >= previewFlightMs;
 
-  elements.flightMode.textContent = 'PRACTICE PREVIEW';
-  elements.flightMode.classList.add('preview-chip');
+  elements.aviatorRoundLabel.textContent = 'PRACTICE';
   elements.aviatorStatus.textContent = isFlying ? 'FLYING' : isEnded ? 'ENDED' : 'READY';
   elements.roundId.textContent = 'PRACTICE';
   elements.bettingWindow.textContent = 'LOCAL ANIMATION · NO WAGER';
@@ -487,8 +492,7 @@ function renderFlightPreview(timestamp) {
 }
 
 function renderFlightUnavailable() {
-  elements.flightMode.textContent = 'LIVE SERVICE';
-  elements.flightMode.classList.remove('preview-chip');
+  elements.aviatorRoundLabel.textContent = 'ROUND';
   elements.aviatorStatus.textContent = 'UNAVAILABLE';
   elements.roundId.textContent = '—';
   elements.bettingWindow.textContent = 'LIVE ROUND DATA UNAVAILABLE';
@@ -928,6 +932,8 @@ function updateVirtualFootballAction() {
   elements.vfsSubmit.disabled = !serviceOnline || !authToken || virtualFootballRequesting ||
     !selectionsOpen ||
     Number(elements.vfsStake.value) <= 0;
+  elements.vfsPlaceBet.disabled = !serviceOnline || !authToken || virtualFootballRequesting ||
+    !selectedVfsMarkets.length || !selectionsOpen;
 }
 
 function countdownText(value) {
@@ -1030,211 +1036,422 @@ function renderVfsAccumulatorSelections() {
     : '—';
 }
 
+function vfsLeagueLabel(code, fallback = code) {
+  const labels = {
+    EPL: 'Premier League',
+    LALIGA: 'La Liga',
+    SERIEA: 'Serie A',
+    LIGUE1: 'Ligue 1',
+    BUNDESLIGA: 'Bundesliga'
+  };
+  return labels[code] ?? fallback ?? code;
+}
+
+function populateVfsLeagueSelect(leagues) {
+  const signature = leagues.map((league) =>
+    `${league.league_code}:${league.league_name}`
+  ).join('|');
+  if (signature !== vfsLeagueOptionSignature) {
+    elements.vfsLeagueSelect.replaceChildren();
+    const configured = new Map(leagues.map((league) => [league.league_code, league]));
+    const preferred = [
+      ['EPL', 'Premier League'],
+      ['LALIGA', 'La Liga'],
+      ['SERIEA', 'Serie A'],
+      ['LIGUE1', 'Ligue 1'],
+      ['WORLD_LEAGUE', 'World League'],
+      ['AFRICAN_LEAGUE', 'African League'],
+      ['CHAMPIONS_LEAGUE', 'Champions League'],
+      ['LIGA_MX', 'Liga MX'],
+      ['BUNDESLIGA', 'Bundesliga']
+    ];
+    const renderedCodes = new Set();
+    for (const [code, label] of preferred) {
+      const league = configured.get(code);
+      const option = node('option', '', league
+        ? vfsLeagueLabel(code, league.league_name)
+        : `${label} · unavailable`);
+      option.value = code;
+      option.disabled = !league;
+      elements.vfsLeagueSelect.append(option);
+      renderedCodes.add(code);
+    }
+    const otherLeagues = leagues.filter((league) => !renderedCodes.has(league.league_code));
+    if (otherLeagues.length) {
+      const otherGroup = document.createElement('optgroup');
+      otherGroup.label = 'Other configured leagues';
+      for (const league of otherLeagues) {
+        const option = node('option', '', vfsLeagueLabel(league.league_code, league.league_name));
+        option.value = league.league_code;
+        otherGroup.append(option);
+      }
+      elements.vfsLeagueSelect.append(otherGroup);
+    }
+    vfsLeagueOptionSignature = signature;
+  }
+  if (activeVfsLeagueCode) elements.vfsLeagueSelect.value = activeVfsLeagueCode;
+  elements.vfsLeagueSelect.disabled = leagues.length === 0;
+}
+
+function renderVfsFormDots(teamName, leagueCode) {
+  const recent = virtualFootballState.rounds
+    .filter((round) => round.league_code === leagueCode &&
+      round.status === 'SETTLED' &&
+      (round.home_team === teamName || round.away_team === teamName))
+    .sort((left, right) => Date.parse(right.settled_at) - Date.parse(left.settled_at))
+    .slice(0, 5)
+    .reverse();
+  const dots = node('span', 'vfs-form-dots');
+  if (!recent.length) {
+    dots.setAttribute('aria-label', 'Last 5: no settled form yet');
+    for (let index = 0; index < 5; index += 1) dots.append(node('i', 'form-unknown'));
+    return dots;
+  }
+  const outcomes = recent.map((round) => {
+    if (round.home_goals === round.away_goals) return 'D';
+    const teamWon = round.home_team === teamName
+      ? round.home_goals > round.away_goals
+      : round.away_goals > round.home_goals;
+    return teamWon ? 'W' : 'L';
+  });
+  dots.setAttribute('aria-label', `Last ${outcomes.length}: ${outcomes.join(', ')}`);
+  for (let index = outcomes.length; index < 5; index += 1) {
+    dots.append(node('i', 'form-unknown'));
+  }
+  for (const outcome of outcomes) {
+    dots.append(node('i', `form-${outcome.toLowerCase()}`));
+  }
+  return dots;
+}
+
+function vfsMinute(round) {
+  if (!round.started_at) return 'LIVE';
+  const elapsed = Math.max(0, Date.now() + serverClockOffset - Date.parse(round.started_at));
+  return `${Math.min(89, Math.floor(elapsed / vfsMatchDurationMs * 90))}′`;
+}
+
+function getVfsRoundMarkets(round, marketKey) {
+  return (Array.isArray(round.markets) ? round.markets : [])
+    .filter((market) => market.market_key === marketKey);
+}
+
+function renderVfsMarketButton(round, market, label) {
+  const option = node('button', 'market-option vfs-market-option');
+  option.type = 'button';
+  option.dataset.marketId = market.market_id;
+  option.dataset.roundId = round.round_id;
+  option.disabled = !authToken || round.status !== 'BETTING' ||
+    Date.parse(round.betting_closes_at) <= Date.now() + serverClockOffset ||
+    market.status !== 'OPEN';
+  option.setAttribute('aria-pressed', String(
+    selectedVfsMarkets.some((selection) =>
+      selection.roundId === round.round_id && selection.marketId === market.market_id
+    )
+  ));
+  option.append(node('span', 'vfs-market-option-label', label));
+  option.append(node('strong', '', formatMultiplier(market.odds)));
+  option.title = !authToken
+    ? 'Sign in with a verified account to select a VFS outcome.'
+    : 'Add this outcome to your virtual football bet slip.';
+  option.addEventListener('click', () => selectVfsMarket(round, market));
+  return option;
+}
+
 function renderVfsRoundCard(round) {
   const card = node('article', 'event-card vfs-round-card');
   card.dataset.roundId = round.round_id;
   const status = String(round.status).toUpperCase();
   const bettingOpen = status === 'BETTING' &&
     Date.parse(round.betting_closes_at) > Date.now() + serverClockOffset;
-  const topline = node('div', 'event-topline');
-  topline.append(
-    node('span', '', round.league_name ?? round.league_code),
-    node('span', '', status === 'BETTING'
-      ? `BETTING CLOSES IN ${countdownText(round.betting_closes_at)}`
-      : status === 'RUNNING' ? 'MATCH IN PROGRESS' : `SETTLED · ${formatWhen(round.settled_at)}`)
-  );
-  const teams = node('div', 'event-teams');
-  const score = status === 'SETTLED'
-    ? `${round.home_goals} — ${round.away_goals}`
-    : 'VS';
-  teams.append(
-    node('strong', '', round.home_team),
-    node('span', 'event-score', score),
-    node('strong', '', round.away_team)
-  );
-  card.append(topline, teams);
-  if (status === 'BETTING') {
-    const markets = Array.isArray(round.markets) ? round.markets : [];
-    if (markets.length) {
-      const marketGroups = new Map();
-      for (const market of markets) {
-        const key = market.market_key;
-        if (!marketGroups.has(key)) marketGroups.set(key, []);
-        marketGroups.get(key).push(market);
-      }
-      const marketList = node('div', 'vfs-market-list');
-      const labels = {
-        MATCH_RESULT: '1X2',
-        TOTALS: 'Over / Under',
-        NEXT_GOAL: 'Next Goal',
-        DOUBLE_CHANCE: 'Double Chance',
-        BOTH_TEAMS_SCORE: 'Both Teams Score',
-        TEAM_TOTALS: 'Team Totals',
-        CORRECT_SCORE: 'Correct Score'
-      };
-      const marketOrder = [
-        'MATCH_RESULT', 'TOTALS', 'NEXT_GOAL', 'DOUBLE_CHANCE',
-        'CORRECT_SCORE', 'BOTH_TEAMS_SCORE', 'TEAM_TOTALS'
-      ];
-      for (const marketKey of marketOrder) {
-        const groupMarkets = marketGroups.get(marketKey);
-        if (!groupMarkets) continue;
-        const group = node('section', 'vfs-market-group');
-        const label = labels[marketKey] ?? marketKey.replaceAll('_', ' ');
-        group.append(node('h3', 'vfs-market-heading', `${label} · ${groupMarkets.length}`));
-        const options = node('div', 'market-options vfs-market-options');
-        for (const market of groupMarkets) {
-          const option = node('button', 'market-option',
-            `${market.label ?? marketLabel(
-              market.selection_key,
-              market.market_key,
-              market.line,
-              market.team_key,
-              round.home_team,
-              round.away_team
-            )} · ${formatMultiplier(market.odds)}`);
-          option.type = 'button';
-          option.dataset.marketId = market.market_id;
-          option.dataset.roundId = round.round_id;
-          option.disabled = !authToken || !bettingOpen || market.status !== 'OPEN';
-          option.setAttribute('aria-pressed', String(
-            selectedVfsMarkets.some((selection) =>
-              selection.roundId === round.round_id && selection.marketId === market.market_id
-            )
-          ));
-          if (!authToken) option.title = 'Sign in with a verified account to select a VFS outcome.';
-          else if (!bettingOpen) option.title = 'The betting window has closed.';
-          option.addEventListener('click', () => selectVfsMarket(round, market));
-          options.append(option);
-        }
-        group.append(options);
-        marketList.append(group);
-      }
-      card.append(marketList);
-    } else {
-      card.append(node('p', 'market-unavailable', 'Markets are being prepared for this match.'));
-    }
+  const teams = node('div', 'vfs-team-stack');
+  for (const [teamName, side] of [[round.home_team, 'HOME'], [round.away_team, 'AWAY']]) {
+    const team = node('div', `vfs-team-row vfs-team-${side.toLowerCase()}`);
+    const form = renderVfsFormDots(teamName, round.league_code);
+    team.append(node('strong', '', teamName), form);
+    teams.append(team);
   }
+  const matchInfo = node('div', 'vfs-matchday-meta');
+  if (status === 'RUNNING') {
+    matchInfo.append(
+      node('span', 'vfs-live-tag', `LIVE · ${vfsMinute(round)}`),
+      node('strong', 'vfs-live-score', round.home_goals === null || round.away_goals === null
+        ? '— : —'
+        : `${round.home_goals} : ${round.away_goals}`)
+    );
+    const highlight = node('button', 'vfs-highlight-button', 'View match');
+    highlight.type = 'button';
+    highlight.addEventListener('click', () => {
+      activeVfsRound = round;
+      elements.practiceMatch.hidden = false;
+      elements.practiceHomeName.textContent = round.home_team;
+      elements.practiceAwayName.textContent = round.away_team;
+      elements.practiceStatus.textContent = 'LIVE';
+      elements.practiceScore.textContent = round.home_goals === null || round.away_goals === null
+        ? '— — —'
+        : `${round.home_goals} — ${round.away_goals}`;
+      elements.practiceMinute.textContent = vfsMinute(round);
+      elements.practicePossession.textContent = 'SERVER SIMULATION · SCORE UPDATES AT SETTLEMENT';
+      elements.practicePitch.hidden = false;
+      elements.practiceMatch.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    matchInfo.append(highlight);
+  } else {
+    matchInfo.append(
+      node('span', 'vfs-match-status', bettingOpen
+        ? `CLOSES IN ${countdownText(round.betting_closes_at)}`
+        : 'BETTING CLOSED')
+    );
+    const odds = node('div', 'vfs-outcome-odds vfs-market-options');
+    if (vfsMarketCategory === 'MATCH_RESULT') {
+      const labels = { HOME: '1', DRAW: 'X', AWAY: '2' };
+      for (const market of getVfsRoundMarkets(round, 'MATCH_RESULT')) {
+        odds.append(renderVfsMarketButton(round, market, labels[market.selection_key] ?? market.selection_key));
+      }
+    } else {
+      const marketLabels = {
+        TOTALS: 'Goals',
+        BOTH_TEAMS_SCORE: 'BTTS',
+        DOUBLE_CHANCE: 'Double chance',
+        CORRECT_SCORE: 'Correct score'
+      };
+      const details = node('details', 'vfs-market-details');
+      details.open = expandedVfsRoundId === round.round_id;
+      const summary = node('summary', 'vfs-market-details-toggle',
+        `${marketLabels[vfsMarketCategory]} · ${getVfsRoundMarkets(round, vfsMarketCategory).length} options`);
+      details.addEventListener('toggle', () => {
+        if (details.open) expandedVfsRoundId = round.round_id;
+        else if (expandedVfsRoundId === round.round_id) expandedVfsRoundId = null;
+      });
+      const options = node('div', 'vfs-outcome-odds vfs-market-options vfs-detail-odds');
+      for (const market of getVfsRoundMarkets(round, vfsMarketCategory)) {
+        const label = market.label ?? marketLabel(
+          market.selection_key,
+          market.market_key,
+          market.line,
+          market.team_key,
+          round.home_team,
+          round.away_team
+        );
+        options.append(renderVfsMarketButton(round, market, label));
+      }
+      details.append(summary, options);
+      odds.append(details);
+    }
+    matchInfo.append(odds);
+  }
+  card.append(teams, matchInfo);
   return card;
 }
 
-function renderVfsResults(rounds) {
-  const completed = rounds
-    .filter((round) => round.status === 'SETTLED')
-    .sort((left, right) => Date.parse(right.settled_at) - Date.parse(left.settled_at))
-    .slice(0, 30);
-  elements.vfsResults.replaceChildren();
-  if (!completed.length) {
-    elements.vfsResults.append(
-      node('p', 'empty-state', 'No completed match results are available yet.')
-    );
+function renderVfsMatchdayOptions(rounds) {
+  const includedStatuses = vfsDisplayMode === 'live'
+    ? ['RUNNING']
+    : vfsDisplayMode === 'matches' ? ['BETTING'] : ['BETTING', 'RUNNING'];
+  const matchdays = new Map();
+  for (const round of rounds) {
+    if (!includedStatuses.includes(round.status)) continue;
+    if (!matchdays.has(round.matchday_id)) matchdays.set(round.matchday_id, round);
+  }
+  const options = [...matchdays.entries()].sort((left, right) =>
+    Number(left[1].matchday_number) - Number(right[1].matchday_number)
+  );
+  if (!options.some(([id]) => id === activeVfsMatchdayId)) {
+    activeVfsMatchdayId = options[0]?.[0] ?? null;
+  }
+  const signature = options.map(([id, round]) =>
+    `${id}:${round.matchday_number}`
+  ).join('|');
+  const optionsChanged = signature !== vfsMatchdayOptionSignature;
+  if (optionsChanged) {
+    elements.vfsMatchdaySelect.replaceChildren();
+    vfsMatchdayOptionSignature = signature;
+    for (const [id, round] of options) {
+      const option = node('option', '', `Matchday ${round.matchday_number}`);
+      option.value = id;
+      elements.vfsMatchdaySelect.append(option);
+    }
+    if (!options.length) {
+      elements.vfsMatchdaySelect.append(node('option', '', 'No active matchday'));
+    }
+  }
+  if (!options.length) {
+    elements.vfsMatchdaySelect.disabled = true;
     return;
   }
-  const heading = node('div', 'vfs-results-heading');
-  heading.append(
-    node('strong', '', 'RECENT MATCH RESULTS'),
-    node('span', '', `${completed.length} COMPLETED`)
-  );
-  elements.vfsResults.append(heading);
-  const results = node('div', 'event-list');
-  for (const round of completed) results.append(renderVfsRoundCard(round));
-  elements.vfsResults.append(results);
+  elements.vfsMatchdaySelect.value = activeVfsMatchdayId;
+  elements.vfsMatchdaySelect.disabled = false;
 }
 
 function setVfsDisplayMode(mode) {
+  if (!['matches', 'live', 'tables'].includes(mode)) return;
   vfsDisplayMode = mode;
-  for (const [button, buttonMode] of [
-    [elements.vfsWatchMode, 'watch'],
-    [elements.vfsScoresMode, 'tables'],
-    [elements.vfsResultsMode, 'results']
-  ]) {
-    const active = buttonMode === mode;
-    button.classList.toggle('button-primary', active);
-    button.classList.toggle('button-outline', !active);
-    button.setAttribute('aria-pressed', String(active));
+  expandedVfsRoundId = null;
+  for (const tab of document.querySelectorAll('[data-vfs-view]')) {
+    tab.setAttribute('aria-selected', String(tab.dataset.vfsView === mode));
   }
   renderVirtualFootballState(virtualFootballState);
 }
 
+function runVfsQuickPick(type) {
+  if (!authToken) {
+    showMessage(elements.vfsWagerMessage, 'Sign in with a verified account to build a VFS bet slip.', 'error');
+    return;
+  }
+  const bettingRounds = virtualFootballState.rounds.filter((round) =>
+    round.league_code === activeVfsLeagueCode &&
+    round.matchday_id === activeVfsMatchdayId &&
+    round.status === 'BETTING' &&
+    Date.parse(round.betting_closes_at) > Date.now() + serverClockOffset
+  );
+  const candidates = bettingRounds.map((round) => {
+    const markets = getVfsRoundMarkets(round, 'MATCH_RESULT')
+      .filter((market) => market.status === 'OPEN');
+    return { round, markets };
+  }).filter(({ markets }) => markets.length > 0);
+  if (!candidates.length) {
+    showMessage(elements.vfsWagerMessage, 'There are no open pre-match selections for this matchday.', 'error');
+    return;
+  }
+
+  let picks;
+  if (type === 'favourites') {
+    picks = candidates
+      .map(({ round, markets }) => ({
+        round,
+        market: [...markets].sort((left, right) => Number(left.odds) - Number(right.odds))[0]
+      }))
+      .sort((left, right) => Number(left.market.odds) - Number(right.market.odds))
+      .slice(0, 3);
+  } else {
+    const count = Number(type.slice('random-'.length));
+    const pool = [...candidates];
+    for (let index = pool.length - 1; index > 0; index -= 1) {
+      const random = new Uint32Array(1);
+      window.crypto.getRandomValues(random);
+      const target = random[0] % (index + 1);
+      [pool[index], pool[target]] = [pool[target], pool[index]];
+    }
+    picks = pool.slice(0, count).map(({ round, markets }) => {
+      const random = new Uint32Array(1);
+      window.crypto.getRandomValues(random);
+      return { round, market: markets[random[0] % markets.length] };
+    });
+  }
+
+  const accepted = [];
+  let combinedOdds = 1;
+  for (const pick of picks) {
+    const nextOdds = combinedOdds * Number(pick.market.odds);
+    if (nextOdds <= 10_000) {
+      accepted.push(pick);
+      combinedOdds = nextOdds;
+    }
+  }
+  selectedVfsMarkets.splice(0, selectedVfsMarkets.length);
+  selectSlipType('none');
+  vfsMarketCategory = 'MATCH_RESULT';
+  renderVirtualFootballState(virtualFootballState);
+  for (const { round, market } of accepted) selectVfsMarket(round, market);
+  showMessage(elements.vfsWagerMessage,
+    `${accepted.length} ${type === 'favourites' ? 'favourite' : 'random'} pick${accepted.length === 1 ? '' : 's'} added to your slip.`,
+    accepted.length ? 'success' : 'error');
+}
+
 function renderVirtualFootballState(payload) {
   const leagues = Array.isArray(payload.leagues) ? payload.leagues : [];
-  const matches = Array.isArray(payload.matches) ? payload.matches : [];
   const rounds = Array.isArray(payload.rounds) ? payload.rounds : [];
-  virtualFootballState = { leagues, matches, rounds };
+  virtualFootballState = { leagues, matches: [], rounds };
   if (Number.isFinite(payload.server_epoch_ms)) serverClockOffset = payload.server_epoch_ms - Date.now();
 
-  const activeRounds = rounds.filter((round) =>
+  if (!leagues.some((league) => String(league.league_code ?? '') === activeVfsLeagueCode)) {
+    activeVfsLeagueCode = leagues.length ? String(leagues[0].league_code ?? '') : null;
+    expandedVfsRoundId = null;
+  }
+  populateVfsLeagueSelect(leagues);
+  const selectedLeague = leagues.find((league) =>
+    String(league.league_code ?? '') === activeVfsLeagueCode
+  ) ?? null;
+  elements.vfsTableLeague.textContent = selectedLeague
+    ? vfsLeagueLabel(selectedLeague.league_code, selectedLeague.league_name)
+    : 'Virtual League';
+  elements.vfsSeasonTag.textContent = selectedLeague?.season
+    ? String(selectedLeague.season).replace(/^2026\/2027$/, '2026/27')
+    : '2026/27';
+  const leagueRounds = rounds.filter((round) =>
+    String(round.league_code ?? '') === activeVfsLeagueCode
+  );
+  const activeRounds = leagueRounds.filter((round) =>
     round.status === 'BETTING' || round.status === 'RUNNING'
   );
-  activeVfsRound = activeRounds[0] ?? null;
+  renderVfsMatchdayOptions(activeRounds);
+  const selectedMatchdayRounds = activeRounds.filter((round) =>
+    round.matchday_id === activeVfsMatchdayId
+  );
+  const bettingRounds = selectedMatchdayRounds.filter((round) =>
+    round.status === 'BETTING' &&
+    Date.parse(round.betting_closes_at) > Date.now() + serverClockOffset
+  );
+  const liveRounds = selectedMatchdayRounds.filter((round) =>
+    round.status === 'RUNNING'
+  );
+  const visibleRounds = vfsDisplayMode === 'live' ? liveRounds : bettingRounds;
+  elements.vfsTitle.textContent = vfsDisplayMode === 'live'
+    ? 'Live matches'
+    : vfsDisplayMode === 'tables' ? 'League table' : 'Matches';
+  activeVfsRound = vfsDisplayMode === 'live'
+    ? liveRounds[0] ?? null
+    : vfsDisplayMode === 'matches' ? bettingRounds[0] ?? null : null;
   if (selectedVfsRoundExpired()) {
     selectedVfsMarkets = [];
     renderVfsAccumulatorSelections();
     if (!elements.vfsForm.hidden) selectSlipType('none');
   }
-  showMessage(
-    elements.vfsMessage,
-    authToken
-      ? 'Verified account · wagers close when the server countdown reaches zero.'
-      : 'Preview mode · view scheduled rounds and results; sign in to wager.'
-  );
-  renderLeagueCatalog(leagues);
-  const bettingCount = activeRounds.filter((round) => round.status === 'BETTING').length;
+  showMessage(elements.vfsMessage, authToken
+    ? 'Server-set odds · wagers lock when the betting countdown expires.'
+    : 'Preview mode · view virtual fixtures and odds; sign in to wager.');
+  renderLeagueCatalog(selectedLeague ? [selectedLeague] : []);
   const runningCount = activeRounds.filter((round) => round.status === 'RUNNING').length;
   elements.vfsCount.textContent = activeRounds.length
-    ? `${activeRounds.length} FIXTURES · ${bettingCount ? 'BETTING' : `${runningCount} LIVE`}`
+    ? `${activeRounds.length} MATCHES · ${runningCount} LIVE`
     : 'WAITING FOR SCHEDULE';
+  elements.vfsLiveCount.textContent = String(runningCount);
   elements.hubVfsStatus.textContent = activeVfsRound?.status ?? 'WAITING';
   elements.vfsEvents.replaceChildren();
-  elements.vfsEmpty.hidden = activeRounds.length > 0 || vfsDisplayMode !== 'watch';
-  elements.vfsEmpty.textContent = leagues.length
-    ? 'Waiting for the server to schedule the next matchday across the virtual leagues.'
-    : 'Virtual football database tables are not available.';
-  const matchdays = new Map();
-  for (const round of activeRounds) {
-    const matchdayId = round.matchday_id;
-    if (!matchdays.has(matchdayId)) matchdays.set(matchdayId, []);
-    matchdays.get(matchdayId).push(round);
-  }
-  for (const [matchdayId, matchdayRounds] of matchdays) {
-    const matchday = node('section', 'vfs-matchday');
-    const heading = node('div', 'vfs-matchday-heading');
-    heading.append(
-      node('strong', '', `${matchdayRounds[0]?.league_name ?? 'Virtual league'} · Matchday ${matchdayRounds[0]?.matchday_number ?? '—'}`),
-      node('span', '', `${matchdayRounds.length} FIXTURES`)
-    );
-    matchday.dataset.matchdayId = matchdayId;
-    matchday.append(heading);
-    const fixtures = node('div', 'event-list');
-    for (const round of matchdayRounds) fixtures.append(renderVfsRoundCard(round));
-    matchday.append(fixtures);
-    elements.vfsEvents.append(matchday);
-  }
-  renderVfsResults(rounds);
-  elements.vfsEvents.hidden = vfsDisplayMode !== 'watch';
+  elements.vfsEmpty.hidden = visibleRounds.length > 0 || vfsDisplayMode === 'tables';
+  elements.vfsEmpty.textContent = !selectedLeague
+    ? 'Virtual football database tables are not available.'
+    : vfsDisplayMode === 'live'
+      ? `No live matches in ${vfsLeagueLabel(selectedLeague.league_code, selectedLeague.league_name)} right now.`
+      : 'No pre-match fixtures are open for this matchday.';
+  for (const round of visibleRounds) elements.vfsEvents.append(renderVfsRoundCard(round));
+  elements.vfsEvents.hidden = vfsDisplayMode === 'tables';
   elements.leagueSource.hidden = vfsDisplayMode !== 'tables';
-  elements.vfsResults.hidden = vfsDisplayMode !== 'results';
-
-  elements.practiceMatch.hidden = !activeVfsRound || vfsDisplayMode !== 'watch';
+  elements.vfsMarketTabs.hidden = vfsDisplayMode !== 'matches';
+  elements.vfsQuickPicks.hidden = vfsDisplayMode !== 'matches';
+  elements.vfsMatchdayClock.textContent = vfsDisplayMode === 'live'
+    ? activeVfsRound ? `LIVE · ${vfsMinute(activeVfsRound)}` : 'NO LIVE MATCHES'
+    : bettingRounds.length
+      ? `CLOSES IN ${countdownText(bettingRounds[0].betting_closes_at)}`
+      : vfsDisplayMode === 'tables' ? 'LEAGUE TABLE' : 'WAITING';
+  for (const tab of elements.vfsMarketTabs.querySelectorAll('[data-vfs-market]')) {
+    tab.setAttribute('aria-selected', String(tab.dataset.vfsMarket === vfsMarketCategory));
+  }
+  elements.vfsPlaceBet.disabled = !authToken || selectedVfsMarkets.length === 0;
+  for (const button of elements.vfsQuickPicks.querySelectorAll('[data-vfs-quick-pick]')) {
+    button.disabled = !authToken || bettingRounds.length === 0;
+  }
+  elements.practiceMatch.hidden = !activeVfsRound ||
+    activeVfsRound.status !== 'RUNNING' || vfsDisplayMode !== 'live';
   if (activeVfsRound) {
     elements.practiceHomeName.textContent = activeVfsRound.home_team;
     elements.practiceAwayName.textContent = activeVfsRound.away_team;
     elements.practiceStatus.textContent = activeVfsRound.status;
-    if (activeVfsRound.status === 'BETTING') {
-      elements.practiceScore.textContent = '— — —';
-      elements.practiceMinute.textContent = countdownText(activeVfsRound.betting_closes_at);
-      elements.practicePossession.textContent = 'BETTING CLOSES IN · MIN:SEC';
-    } else if (activeVfsRound.status === 'RUNNING') {
-      const elapsed = Math.max(0, Date.now() + serverClockOffset - Date.parse(activeVfsRound.started_at));
-      const simulatedMinute = Math.min(89, Math.floor(elapsed / vfsMatchDurationMs * 90));
-      elements.practiceScore.textContent = '— — —';
-      elements.practiceMinute.textContent = `${simulatedMinute}′`;
-      elements.practicePossession.textContent = 'SIMULATION RUNNING · SETTLEMENT PENDING';
-    } else {
-      elements.practiceScore.textContent = `${activeVfsRound.home_goals} — ${activeVfsRound.away_goals}`;
-      elements.practiceMinute.textContent = 'FT';
-      elements.practicePossession.textContent = `SETTLED ${formatWhen(activeVfsRound.settled_at)}`;
-    }
+    elements.practiceScore.textContent = activeVfsRound.home_goals === null ||
+      activeVfsRound.away_goals === null
+      ? '— — —'
+      : `${activeVfsRound.home_goals} — ${activeVfsRound.away_goals}`;
+    elements.practiceMinute.textContent = vfsMinute(activeVfsRound);
+    elements.practicePossession.textContent = 'SERVER SIMULATION · SCORE UPDATES AT SETTLEMENT';
   } else {
     elements.practiceHomeName.textContent = '—';
     elements.practiceAwayName.textContent = '—';
@@ -1243,7 +1460,7 @@ function renderVirtualFootballState(payload) {
     elements.practiceMinute.textContent = '—';
     elements.practicePossession.textContent = 'SERVER ROUND STATUS';
   }
-  elements.practicePitch.hidden = vfsDisplayMode !== 'watch';
+  elements.practicePitch.hidden = vfsDisplayMode !== 'live';
   updateVirtualFootballAction();
 }
 
@@ -1270,14 +1487,21 @@ async function refreshVirtualFootballState() {
     console.error('[CLIENT] Virtual football data refresh failed.', error);
     virtualFootballState = { leagues: [], matches: [], rounds: [] };
     activeVfsRound = null;
+    activeVfsLeagueCode = null;
+    activeVfsMatchdayId = null;
+    vfsLeagueOptionSignature = null;
+    vfsMatchdayOptionSignature = null;
     selectedVfsMarkets = [];
     renderVfsAccumulatorSelections();
+    populateVfsLeagueSelect([]);
+    renderVfsMatchdayOptions([]);
     elements.hubVfsStatus.textContent = 'UNAVAILABLE';
     elements.vfsCount.textContent = 'DATA UNAVAILABLE';
     elements.vfsEmpty.hidden = false;
     elements.vfsEmpty.textContent = 'Virtual football database data is temporarily unavailable.';
     showMessage(elements.vfsMessage, 'Virtual football database is unavailable; simulation is disabled.', 'error');
     elements.vfsEvents.replaceChildren();
+    elements.vfsMatchdayClock.textContent = 'UNAVAILABLE';
     renderLeagueCatalog([]);
     elements.leagueSourceEmpty.hidden = false;
     elements.practiceMatch.hidden = true;
@@ -1288,8 +1512,8 @@ async function refreshVirtualFootballState() {
 }
 
 function renderPracticeMatch(timestamp) {
-  if (activeVfsRound?.status !== 'RUNNING' || vfsDisplayMode !== 'watch') return;
-  const visualTime = vfsFastView ? timestamp * 2.5 : timestamp;
+  if (activeVfsRound?.status !== 'RUNNING' || vfsDisplayMode !== 'live') return;
+  const visualTime = timestamp;
   const possession = Math.floor(visualTime / 60_000) % 2 === 0;
 
   for (const [index, player] of practicePlayers.entries()) {
@@ -1802,20 +2026,6 @@ function applySidebarFilters(button) {
   window.history.replaceState(null, '', view === 'live' ? '#live-events' : '#market-board');
 }
 
-function playWagerFx() {
-  if (!audioEnabled || !fxContext) return;
-  const oscillator = fxContext.createOscillator();
-  const gain = fxContext.createGain();
-  oscillator.type = 'sine';
-  oscillator.frequency.value = 660;
-  gain.gain.setValueAtTime(0.06, fxContext.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.001, fxContext.currentTime + 0.12);
-  oscillator.connect(gain);
-  gain.connect(fxContext.destination);
-  oscillator.start();
-  oscillator.stop(fxContext.currentTime + 0.12);
-}
-
 async function cashoutWager(wager) {
   if (!authToken || !isCashoutAvailable(wager)) return;
   try {
@@ -1831,7 +2041,6 @@ async function cashoutWager(wager) {
       : `Cashed out at ${formatMultiplier(result.multiplier)}.`;
     showMessage(elements.aviatorMessage, message, 'success');
     showMessage(elements.accountMessage, message, 'success');
-    playWagerFx();
     await refreshState();
   } catch (error) {
     showMessage(elements.aviatorMessage, error.message || 'Cash-out could not be completed.', 'error');
@@ -2053,7 +2262,6 @@ for (const panel of aviatorPanels) {
       showMessage(panel.message, result.wager.status === 'QUEUED'
         ? `Wager ${result.wager.wagerId} reserved for the next flight.`
         : `Wager ${result.wager.wagerId} placed.`, 'success');
-      playWagerFx();
       await refreshState();
     } catch (error) {
       showMessage(panel.message, error.message || 'Wager could not be placed.', 'error');
@@ -2110,20 +2318,57 @@ document.querySelectorAll('[data-aviator-play-mode]').forEach((button) => {
     renderFlight(currentRound);
   });
 });
-elements.vfsWatchMode.addEventListener('click', () => {
-  setVfsDisplayMode('watch');
+elements.vfsLeagueSelect.addEventListener('change', () => {
+  activeVfsLeagueCode = elements.vfsLeagueSelect.value || null;
+  activeVfsMatchdayId = null;
+  expandedVfsRoundId = null;
+  renderVirtualFootballState(virtualFootballState);
 });
-elements.vfsScoresMode.addEventListener('click', () => {
-  setVfsDisplayMode('tables');
+elements.vfsMatchdaySelect.addEventListener('change', () => {
+  activeVfsMatchdayId = elements.vfsMatchdaySelect.value || null;
+  expandedVfsRoundId = null;
+  renderVirtualFootballState(virtualFootballState);
 });
-elements.vfsResultsMode.addEventListener('click', () => {
-  setVfsDisplayMode('results');
+elements.vfsMarketTabs.addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-vfs-market]');
+  if (!tab) return;
+  vfsMarketCategory = tab.dataset.vfsMarket;
+  expandedVfsRoundId = null;
+  renderVirtualFootballState(virtualFootballState);
 });
-elements.vfsFastMode.addEventListener('click', () => {
-  vfsFastView = !vfsFastView;
-  elements.vfsFastMode.classList.toggle('button-primary', vfsFastView);
-  elements.vfsFastMode.classList.toggle('button-outline', !vfsFastView);
-  elements.vfsFastMode.setAttribute('aria-pressed', String(vfsFastView));
+elements.vfsQuickPicks.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-vfs-quick-pick]');
+  if (button && !button.disabled) runVfsQuickPick(button.dataset.vfsQuickPick);
+});
+elements.vfsPlaceBet.addEventListener('click', () => {
+  if (!authToken) {
+    elements.vfsSignIn.click();
+    return;
+  }
+  if (!selectedVfsMarkets.length) {
+    showMessage(elements.vfsWagerMessage, 'Choose match odds or a quick pick before placing a bet.', 'error');
+    return;
+  }
+  selectSlipType('vfs');
+  showSelectionInSlip();
+  elements.rightRail.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (Number(elements.vfsStake.value) <= 0) {
+    elements.vfsStake.focus({ preventScroll: true });
+    showMessage(elements.vfsWagerMessage, 'Enter your stake in the bet slip, then press PLACE BET.', 'error');
+    return;
+  }
+  elements.vfsForm.requestSubmit();
+});
+document.querySelectorAll('[data-vfs-view]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    if (tab.dataset.vfsView === 'bets') {
+      setActiveView('bets');
+      window.history.replaceState(null, '', '#my-bets');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setVfsDisplayMode(tab.dataset.vfsView);
+  });
 });
 document.querySelectorAll('.stake-chips').forEach((group) => {
   group.addEventListener('click', (event) => {
@@ -2213,19 +2458,6 @@ document.querySelectorAll('[data-aviator-activity-tab]').forEach((button) => {
     aviatorActivityTab = button.dataset.aviatorActivityTab;
     renderAviatorActivity();
   });
-});
-elements.audioToggle.addEventListener('click', () => {
-  const AudioContextType = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContextType) {
-    showMessage(elements.aviatorMessage, 'Audio effects are not supported in this browser.', 'error');
-    return;
-  }
-  if (!fxContext) fxContext = new AudioContextType();
-  if (fxContext.state === 'suspended') void fxContext.resume();
-  audioEnabled = !audioEnabled;
-  elements.audioToggle.setAttribute('aria-pressed', String(audioEnabled));
-  elements.audioToggle.innerHTML = `♫ <span>SOUND ${audioEnabled ? 'ON' : 'OFF'}</span>`;
-  elements.audioToggle.setAttribute('aria-label', `Turn sound effects ${audioEnabled ? 'off' : 'on'}`);
 });
 elements.profileForm.addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -47,7 +47,7 @@ export function AviatorEngine({
   const [autoLoop, setAutoLoop] = useState(false);
   const [accaBoostActive, setAccaBoostActive] = useState(false);
 
-  const [countdownDuration, setCountdownDuration] = useState(5);
+  const countdownDuration = 10;
   const [calmDownRemaining, setCalmDownRemaining] = useState(null);
   const [isBettingUnlocked, setIsBettingUnlocked] = useState(true);
   const [flightPhase, setFlightPhase] = useState('IDLE');
@@ -624,25 +624,9 @@ export function AviatorEngine({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="text-lime-200/60 text-[10px] font-bold flex items-center gap-1">
-            <Clock className="w-3 h-3 text-amber-400" /> COUNTDOWN:
-          </span>
-          {[5, 3].map((sec) => (
-            <button
-              key={sec}
-              type="button"
-              onClick={() => setCountdownDuration(sec)}
-              disabled={flightPhase === 'FLYING'}
-              className={`px-2 py-0.5 text-[10px] rounded font-bold cursor-pointer transition ${
-                countdownDuration === sec
-                  ? 'bg-amber-400 text-[#070c09]'
-                  : 'bg-[#132018] text-lime-200/70 hover:text-white'
-              }`}
-            >
-              {sec}s
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5 text-lime-200/60 text-[10px] font-bold">
+          <Clock className="w-3 h-3 text-amber-400" />
+          PRE-FLIGHT: <strong className="text-amber-300">10 SECONDS</strong>
         </div>
       </div>
 

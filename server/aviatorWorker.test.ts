@@ -132,7 +132,11 @@ test('Aviator opens the next betting window after a crashed round and activates 
 
   assert.equal(round.status, 'BETTING');
   assert.equal(round.roundId, nextRoundId);
-  assert.ok(Date.parse(round.bettingClosesAt) > now.getTime());
+  const configuredWindow = Number(process.env.AVIATOR_BETTING_WINDOW_MS);
+  const expectedWindow = Number.isSafeInteger(configuredWindow) && configuredWindow > 0
+    ? configuredWindow
+    : 10_000;
+  assert.equal(Date.parse(round.bettingClosesAt) - now.getTime(), expectedWindow);
   assert.ok(statements.some(({ sql, values }) =>
     sql.includes("SET round_id = $1, queued_after_round_id = NULL, status = 'OPEN'") &&
     values?.[0] === nextRoundId && values?.[1] === firstRoundId

@@ -46,4 +46,4 @@ services:
       - key: AVIATOR_GROWTH_RATE
         value: "0.06"
       - key: AVIATOR_BETTING_WINDOW_MS
-        value: "120000"
+        value: "10000"

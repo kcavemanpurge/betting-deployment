@@ -168,13 +168,10 @@
 
       <section class="panel aviator-panel" id="aviator-module" aria-labelledby="aviator-title" data-view-membership="aviator">
         <div class="panel-heading">
-          <div><p class="eyebrow">AVIATOR · FLIGHT ARENA</p><h2 id="aviator-title">Catch the flight.</h2></div>
+          <div><h2 id="aviator-title">AVIATOR FLIGHT ARENA</h2></div>
           <div class="aviator-heading-actions">
-            <button id="audio-toggle" class="icon-button" type="button" aria-pressed="false" aria-label="Turn Aviator sound effects on">♫ <span>SOUND OFF</span></button>
-            <div class="status-group">
-            <span id="flight-mode" class="status-chip preview-chip">PRACTICE PREVIEW</span>
-            <span id="aviator-status" class="status-chip">WAITING</span>
-            </div>
+            <span id="aviator-round-label" class="status-chip aviator-round-label">ROUND</span>
+            <span id="aviator-status" class="aviator-flight-state">WAITING</span>
           </div>
         </div>
         <div class="aviator-mode-switch" role="group" aria-label="Aviator play mode">
@@ -321,20 +318,34 @@
 
       <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
         <div class="panel-heading">
-          <div><p class="eyebrow">VIRTUAL FOOTBALL · SERVER SIMULATION</p><h2 id="vfs-title">VFS Matchday</h2></div>
+          <div><p class="eyebrow">VIRTUAL FOOTBALL · SERVER SIMULATION</p><h2 id="vfs-title">Matches</h2></div>
           <span id="vfs-count" class="status-chip">CONNECTING</span>
         </div>
-        <div class="vfs-controls">
-          <div class="vfs-display-controls" role="group" aria-label="Virtual match display mode">
-            <button id="vfs-watch-mode" class="button button-primary" type="button" aria-pressed="true">Show Live Video</button>
-            <button id="vfs-scores-mode" class="button button-outline" type="button" aria-pressed="false">Tables</button>
-            <button id="vfs-results-mode" class="button button-outline" type="button" aria-pressed="false">Match Results</button>
-            <button id="vfs-fast-mode" class="button button-outline" type="button" aria-pressed="false">Fast view</button>
-          </div>
+        <div class="vfs-matchday-bar">
+          <span id="vfs-season-tag" class="vfs-season-tag">2026/27</span>
+          <label class="vfs-league-select-wrap">
+            <span class="sr-only">Select virtual football league</span>
+            <select id="vfs-league-select" aria-label="Select virtual football league">
+              <option value="">Loading leagues…</option>
+            </select>
+          </label>
+          <label class="vfs-matchday-select-wrap">
+            <span class="sr-only">Select matchday</span>
+            <select id="vfs-matchday-select" aria-label="Select matchday" disabled>
+              <option value="">Matchday —</option>
+            </select>
+          </label>
+          <span id="vfs-matchday-clock" class="vfs-matchday-clock">--:--</span>
         </div>
         <p id="vfs-message" class="vfs-message" role="status">Waiting for the server to schedule the next match.</p>
         <button id="vfs-sign-in" class="button button-outline" type="button">Sign in to place virtual wagers</button>
-        <p class="small-note">Every currently scheduled fixture is listed by its server matchday. Accumulator picks can span available fixtures; future matchdays appear when scheduled. Fast view changes visuals only.</p>
+        <div id="vfs-market-tabs" class="vfs-market-tabs" role="tablist" aria-label="Virtual football markets">
+          <button type="button" role="tab" data-vfs-market="MATCH_RESULT" aria-selected="true">1X2 Winner</button>
+          <button type="button" role="tab" data-vfs-market="TOTALS" aria-selected="false">TG Goals</button>
+          <button type="button" role="tab" data-vfs-market="BOTH_TEAMS_SCORE" aria-selected="false">BTTS Both score</button>
+          <button type="button" role="tab" data-vfs-market="DOUBLE_CHANCE" aria-selected="false">DC Double</button>
+          <button type="button" role="tab" data-vfs-market="CORRECT_SCORE" aria-selected="false">CS Score</button>
+        </div>
         <div id="practice-match" class="practice-match" aria-label="Virtual football match view" hidden>
           <div class="practice-heading">
             <div><span class="practice-kicker">SERVER SIMULATION</span><strong>Selected match</strong></div>
@@ -370,12 +381,28 @@
         </div>
         <p id="vfs-empty" class="empty-state">Waiting for the first scheduled match.</p>
         <div id="vfs-events" class="event-list"></div>
+        <div id="vfs-quick-picks" class="vfs-quick-picks">
+          <p>＋ Tap any odds or use a quick pick</p>
+          <div class="vfs-quick-pick-buttons">
+            <button type="button" data-vfs-quick-pick="favourites">3 favourites</button>
+            <button type="button" data-vfs-quick-pick="random-3">3 random</button>
+            <button type="button" data-vfs-quick-pick="random-5">5 random</button>
+            <button type="button" data-vfs-quick-pick="random-10">10 random</button>
+          </div>
+          <button id="vfs-place-bet" class="button button-primary vfs-place-bet" type="button" disabled>PLACE BET</button>
+        </div>
+        <p class="small-note">Accumulator picks can span different matches (up to 10 legs). Wagers use your authenticated balance and the server-set odds.</p>
         <div class="league-source" id="league-source" hidden>
-          <div class="league-source-heading"><strong>2026/27 Virtual League Tables</strong><span>SQL SOURCE</span></div>
+          <div class="league-source-heading"><strong>2026/27 · <span id="vfs-table-league">Virtual League</span></strong><span>TABLE</span></div>
           <div id="league-catalog" class="league-catalog"></div>
           <p id="league-source-empty" class="league-source-empty">Virtual football team data is unavailable.</p>
         </div>
-        <div id="vfs-results" class="vfs-results" hidden aria-live="polite"></div>
+        <div class="vfs-bottom-nav" role="tablist" aria-label="Virtual football views">
+          <button type="button" role="tab" data-vfs-view="matches" aria-selected="true">Matches</button>
+          <button type="button" role="tab" data-vfs-view="live" aria-selected="false">Live <span id="vfs-live-count">0</span></button>
+          <button type="button" role="tab" data-vfs-view="tables" aria-selected="false">Table</button>
+          <button type="button" role="tab" data-vfs-view="bets" aria-selected="false">My Bets</button>
+        </div>
       </section>
 
       <section class="panel my-bets-panel" id="my-bets" aria-labelledby="my-bets-title" data-view-membership="bets">

@@ -6,8 +6,8 @@
   "start_url": "/admin/withdrawals",
   "scope": "/admin/",
   "display": "standalone",
-  "background_color": "#090d13",
-  "theme_color": "#090d13",
+  "background_color": "#080d15",
+  "theme_color": "#080d15",
   "icons": [
     {
       "src": "/admin/admin-icon.svg",

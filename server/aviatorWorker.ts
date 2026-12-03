@@ -32,7 +32,7 @@ export interface PublicAviatorRound {
 }
 
 const scale = 10_000n;
-const bettingWindowMs = positiveInteger(process.env.AVIATOR_BETTING_WINDOW_MS, 120_000);
+const bettingWindowMs = positiveInteger(process.env.AVIATOR_BETTING_WINDOW_MS, 10_000);
 const tickIntervalMs = positiveInteger(process.env.AVIATOR_TICK_INTERVAL_MS, 250);
 const growthRate = positiveNumber(process.env.AVIATOR_GROWTH_RATE, 0.06);
 const maxMultiplierX10000 = BigInt(

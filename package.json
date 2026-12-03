@@ -7,14 +7,15 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "tsx watch server/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "dev": "npm run build:admin && tsx watch server/index.ts",
+    "build": "tsc -p tsconfig.json && npm run build:admin",
+    "build:admin": "vite build --config vite.admin.config.js",
     "start": "node dist/index.js",
     "test": "tsx --test server/settlement.test.ts server/aviatorWorker.test.ts server/solanaServices.test.ts server/solanaWithdrawalWorker.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts server/authIdentity.test.ts server/withdrawals.test.ts server/adminPushService.test.ts server/adminRealtime.test.ts server/adminRouter.test.ts",
-    "check": "npm run build && node --check public/app.js && node --check public/admin/admin.js && node --check public/admin/sw.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
+    "check": "npm run build && node --check public/app.js && node --check public/admin/admin.js && node --check public/admin/react/admin.js && node --check public/admin/sw.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
     "migrate": "tsx server/migrate.ts",
     "config:public": "node scripts/configure-public.mjs",
-    "deploy:hosting": "npm run config:public && firebase deploy --only hosting --project gen-lang-client-0423539302"
+    "deploy:hosting": "npm run build && npm run config:public && firebase deploy --only hosting --project gen-lang-client-0423539302"
   },
   "dependencies": {
     "@solana/spl-token": "^0.4.15",
@@ -25,19 +26,26 @@
     "express-rate-limit": "^7.5.0",
     "firebase-admin": "^14.5.1",
     "helmet": "^8.1.0",
+    "lucide-react": "^0.511.0",
     "pg": "^8.13.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
     "web-push": "^4.0.0",
     "ws": "^8.18.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.1.14",
+    "@vitejs/plugin-react": "^4.7.0",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/node": "^22.13.10",
     "@types/pg": "^8.11.11",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.5.14",
+    "tailwindcss": "^4.1.14",
     "tsx": "^4.19.3",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vite": "^6.3.5"
   }
 }

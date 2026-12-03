@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 
 const MAX_DESTINATION_MULTIPLIER = 10000.0;
-const COUNTDOWN_SECONDS = 5;
+const COUNTDOWN_SECONDS = 10;
 const EPHEMERAL_CHAT_PREFIX = 'sovereign_canvas_ephemeral_chat::';
 
 function getChatKey(userId) {
