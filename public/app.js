@@ -2363,24 +2363,31 @@ function openAuthDialog(mode = 'login') {
 
 function firebaseAuthErrorMessage(error, mode) {
   const code = error?.code;
+  const explain = (message) =>
+    `${message}${typeof code === 'string' ? ` [${code}]` : ''}`;
   if (code === 'auth/operation-not-allowed') {
-    return mode === 'google'
+    return explain(mode === 'google'
       ? 'Google sign-in is not enabled in Firebase Authentication.'
-      : 'Email/password sign-in is not enabled in Firebase Authentication.';
+      : 'Email/password sign-in is not enabled in Firebase Authentication.');
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'Authorize this site in Firebase Authentication → Settings → Authorized domains.';
+    return explain(
+      `Add ${window.location.hostname} in Firebase Authentication → Settings → Authorized domains.`
+    );
   }
-  if (code === 'auth/email-already-in-use') return 'An account already uses this email. Log in instead.';
-  if (code === 'auth/invalid-email') return 'Enter a valid email address.';
-  if (code === 'auth/weak-password') return 'Choose a stronger password with at least 6 characters.';
+  if (code === 'auth/invalid-api-key' || code === 'auth/api-key-not-valid') {
+    return explain('The Firebase Web API key is invalid for this project. Check the deployed client configuration.');
+  }
+  if (code === 'auth/email-already-in-use') return explain('An account already uses this email. Log in instead.');
+  if (code === 'auth/invalid-email') return explain('Enter a valid email address.');
+  if (code === 'auth/weak-password') return explain('Choose a stronger password with at least 6 characters.');
   if (code === 'auth/invalid-credential' || code === 'auth/user-not-found' ||
-      code === 'auth/wrong-password') return 'Email or password is incorrect.';
-  if (code === 'auth/too-many-requests') return 'Too many attempts. Wait a few minutes and try again.';
-  if (code === 'auth/network-request-failed') return 'Firebase could not be reached. Check the network and try again.';
-  return mode === 'signup'
+      code === 'auth/wrong-password') return explain('Email or password is incorrect.');
+  if (code === 'auth/too-many-requests') return explain('Too many attempts. Wait a few minutes and try again.');
+  if (code === 'auth/network-request-failed') return explain('Firebase could not be reached. Check the network and try again.');
+  return explain(mode === 'signup'
     ? 'Could not create the account. Check your details and try again.'
-    : 'Could not sign in. Check your details and try again.';
+    : 'Could not sign in. Check your details and try again.');
 }
 
 async function startGoogleSignIn(isAccountCreation = false) {
@@ -2665,7 +2672,12 @@ async function initializeFirebaseAuth() {
     elements.signIn.disabled = true;
     elements.createAccount.disabled = true;
     elements.authGoogle.disabled = true;
-    showMessage(elements.accountMessage, 'Firebase sign-in is temporarily unavailable.');
+    const detail = error?.code ?? error?.name ?? 'unknown-error';
+    showMessage(
+      elements.accountMessage,
+      `Firebase sign-in is temporarily unavailable [${detail}]. Check the deployed Firebase config and browser network.`,
+      'error'
+    );
   }
 }
 
