@@ -76,8 +76,25 @@ code { overflow-wrap: anywhere; color: #d3e2ef; font-family: ui-monospace, SFMon
 .queue-status > span:first-child { color: #eaf1f8; }
 .queue-status strong { color: var(--lime); }
 .live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 12px rgb(182 243 91 / 45%); }
+.queue-tabs { display: flex; gap: 8px; margin-top: 20px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.queue-tab { min-height: 42px; padding: 0 14px; display: inline-flex; align-items: center; gap: 9px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; font-size: .82rem; font-weight: 750; }
+.queue-tab:hover, .queue-tab.active { border-color: var(--line); background: var(--surface); color: #eef4fa; }
+.queue-tab.active { border-bottom-color: var(--lime); }
+.tab-count { min-width: 22px; padding: 3px 6px; border-radius: 999px; background: #263442; color: var(--lime); font-size: .68rem; text-align: center; }
+.queue-panel { min-width: 0; }
 .withdrawal-queue { display: grid; gap: 10px; margin-top: 12px; }
 .withdrawal-row { justify-content: space-between; gap: 18px; padding: 17px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(110deg, var(--surface), #0e151e); }
+.kyc-row { align-items: flex-start; }
+.kyc-details { min-width: 0; display: grid; gap: 7px; }
+.kyc-details strong { overflow-wrap: anywhere; }
+.kyc-details small { color: var(--muted); font-size: .76rem; line-height: 1.4; overflow-wrap: anywhere; }
+.kyc-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; }
+.review-note-label { display: block; margin-top: 16px; color: #dce5ed; font-size: .8rem; font-weight: 750; }
+.review-note-label span { color: var(--muted); font-weight: 450; }
+.review-note-input { width: 100%; min-height: 76px; margin-top: 7px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: #0c131b; color: #fff; font: inherit; resize: vertical; }
+.review-note-input:focus { outline: none; border-color: var(--lime); }
+.review-note-input::placeholder { color: #718193; }
+.review-dialog > .button { margin-top: 14px; }
 .withdrawal-person { min-width: 0; gap: 13px; }
 .avatar { display: grid; flex: 0 0 42px; width: 42px; height: 42px; place-items: center; border: 1px solid #394b5e; border-radius: 12px; background: #182534; color: var(--lime); font-weight: 850; }
 .withdrawal-person strong, .withdrawal-person small { display: block; overflow: hidden; max-width: 52vw; text-overflow: ellipsis; white-space: nowrap; }
@@ -117,6 +134,10 @@ code { overflow-wrap: anywhere; color: #d3e2ef; font-family: ui-monospace, SFMon
   .dashboard-heading { align-items: flex-start; flex-direction: column; }
   .dashboard-actions { width: 100%; justify-content: stretch; }
   .dashboard-actions .button { flex: 1; padding-inline: 8px; font-size: .74rem; }
+  .queue-tabs { width: 100%; }
+  .queue-tab { flex: 1; justify-content: center; padding-inline: 7px; font-size: .72rem; }
+  .kyc-row { align-items: stretch; }
+  .kyc-actions { justify-content: flex-end; }
   .withdrawal-row { align-items: flex-start; flex-direction: column; }
   .withdrawal-summary { width: 100%; justify-content: space-between; }
   .withdrawal-person strong, .withdrawal-person small { max-width: calc(100vw - 110px); }

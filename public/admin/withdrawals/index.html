@@ -4,18 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d13">
-  <meta name="description" content="Secure Sovereign Bets withdrawal review terminal.">
+  <meta name="description" content="Secure Sovereign Bets account and withdrawal review terminal.">
   <link rel="manifest" href="/admin/admin-manifest.json">
   <link rel="icon" href="/admin/admin-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/admin/admin.css">
-  <title>Sovereign Admin | Withdrawal Review</title>
+  <title>Sovereign Admin | Operations Console</title>
 </head>
 <body>
   <main class="admin-shell">
     <header class="admin-header">
       <a class="brand" href="/" aria-label="Sovereign Bets home">
         <img src="/admin/admin-icon.svg" alt="" width="42" height="42">
-        <span><strong>SOVEREIGN <i>ADMIN</i></strong><small>WITHDRAWAL REVIEW TERMINAL</small></span>
+        <span><strong>SOVEREIGN <i>ADMIN</i></strong><small>ACCOUNT &amp; PAYOUT OPERATIONS</small></span>
       </a>
       <div class="header-state">
         <span id="session-state" class="state-chip">SIGN IN REQUIRED</span>
@@ -47,9 +47,9 @@
     <section id="dashboard" class="dashboard" hidden aria-labelledby="dashboard-title">
       <div class="dashboard-heading">
         <div>
-          <p class="eyebrow">OPERATIONS · WITHDRAWALS</p>
-          <h1 id="dashboard-title">Approval queue</h1>
-          <p class="muted">Approvals authorize the server worker to dispatch a real Solana transfer.</p>
+          <p class="eyebrow">OPERATIONS · ACCOUNT &amp; PAYOUT REVIEW</p>
+          <h1 id="dashboard-title">Admin console</h1>
+          <p class="muted">Review identity submissions and withdrawal requests. Identity approval is KYC verification; it does not grant admin access.</p>
         </div>
         <div class="dashboard-actions">
           <button id="push-toggle" class="button button-outline" type="button">Enable device notifications</button>
@@ -57,15 +57,38 @@
         </div>
       </div>
 
-      <div class="queue-status">
-        <span><i class="live-dot"></i><strong id="queue-count">0</strong> PENDING REVIEW</span>
-        <span id="realtime-state">Real-time alerts disconnected</span>
-      </div>
       <p id="dashboard-message" class="message" role="status" aria-live="polite"></p>
-      <div id="withdrawal-queue" class="withdrawal-queue" aria-live="polite">
-        <div class="empty-state"><strong>Loading requests…</strong><span>Pending requests appear here after the API responds.</span></div>
-      </div>
-      <p class="security-note">Risk scoring is not available. Verify identity and destination details independently before taking action.</p>
+      <nav class="queue-tabs" role="tablist" aria-label="Admin review queues">
+        <button id="accounts-tab" class="queue-tab active" type="button" role="tab"
+          aria-selected="true" aria-controls="accounts-panel">
+          Account verification <span id="accounts-count" class="tab-count">0</span>
+        </button>
+        <button id="withdrawals-tab" class="queue-tab" type="button" role="tab"
+          aria-selected="false" aria-controls="withdrawals-panel">
+          Withdrawals <span id="withdrawals-count" class="tab-count">0</span>
+        </button>
+      </nav>
+      <section id="accounts-panel" class="queue-panel" role="tabpanel" aria-labelledby="accounts-tab">
+        <div class="queue-status">
+          <span><i class="live-dot"></i><strong id="accounts-status-count">0</strong> IDENTITY SUBMISSIONS</span>
+          <span>Review documents before approving verification.</span>
+        </div>
+        <div id="account-queue" class="withdrawal-queue" aria-live="polite">
+          <div class="empty-state"><strong>Loading account reviews…</strong><span>Pending identity submissions appear here.</span></div>
+        </div>
+        <p class="security-note">Identity documents are sensitive. Download only when needed; each document access is recorded for audit.</p>
+      </section>
+      <section id="withdrawals-panel" class="queue-panel" role="tabpanel"
+        aria-labelledby="withdrawals-tab" hidden>
+        <div class="queue-status">
+          <span><i class="live-dot"></i><strong id="queue-count">0</strong> PENDING REVIEW</span>
+          <span id="realtime-state">Real-time alerts disconnected</span>
+        </div>
+        <div id="withdrawal-queue" class="withdrawal-queue" aria-live="polite">
+          <div class="empty-state"><strong>Loading requests…</strong><span>Pending requests appear here after the API responds.</span></div>
+        </div>
+        <p class="security-note">Risk scoring is not available. Verify identity and destination details independently before taking action.</p>
+      </section>
     </section>
   </main>
 
@@ -106,6 +129,37 @@
         <button class="button button-danger" type="submit">Confirm rejection &amp; refund</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="kyc-review-dialog" class="review-dialog" aria-labelledby="kyc-review-title">
+    <form method="dialog" class="dialog-close-form">
+      <button class="close-button" aria-label="Close account review">×</button>
+    </form>
+    <div class="dialog-heading">
+      <div><p class="eyebrow">IDENTITY REVIEW</p><h2 id="kyc-review-title">Account verification</h2></div>
+      <span class="state-chip state-pending">PENDING KYC</span>
+    </div>
+    <div class="review-grid">
+      <div class="review-field"><small>ACCOUNT HOLDER</small><strong id="kyc-review-name">—</strong></div>
+      <div class="review-field"><small>EMAIL</small><strong id="kyc-review-email">—</strong></div>
+      <div class="review-field"><small>USER ID</small><code id="kyc-review-user-id">—</code></div>
+      <div class="review-field"><small>COUNTRY</small><strong id="kyc-review-country">—</strong></div>
+      <div class="review-field"><small>DOCUMENT TYPE</small><strong id="kyc-review-document-type">—</strong></div>
+      <div class="review-field"><small>DOCUMENT MIME TYPE</small><strong id="kyc-review-document-mime">—</strong></div>
+      <div class="review-field review-wide"><small>DOCUMENT SHA-256</small><code id="kyc-review-document-hash">—</code></div>
+      <div class="review-field review-wide"><small>SUBMISSION</small><code id="kyc-review-submission-id">—</code><span id="kyc-review-submitted" class="muted"></span></div>
+    </div>
+    <div class="risk-note"><strong>Review carefully:</strong> Confirm the submitted document belongs to the account holder and is readable and valid for the selected country.</div>
+    <button id="download-kyc-document" class="button button-outline" type="button">Download identity document</button>
+    <label class="review-note-label" for="kyc-review-note">Review note <span>(required when rejecting)</span></label>
+    <textarea id="kyc-review-note" class="review-note-input" maxlength="500"
+      placeholder="Record the verification decision or rejection reason"></textarea>
+    <p id="kyc-review-message" class="message" role="status" aria-live="polite"></p>
+    <div class="review-actions">
+      <button id="dismiss-kyc-review" class="button button-outline" type="button">Dismiss</button>
+      <button id="reject-kyc" class="button button-danger" type="button">Reject verification</button>
+      <button id="approve-kyc" class="button button-primary" type="button">Approve identity</button>
+    </div>
   </dialog>
 
   <script src="/config.js"></script>

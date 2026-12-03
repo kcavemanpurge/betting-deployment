@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Pool } from 'pg';
 import { DomainError } from './settlement.js';
-import { rejectWithdrawalRequest, usdtRawUnits } from './withdrawals.js';
+import { approveWithdrawalRequest, rejectWithdrawalRequest, usdtRawUnits } from './withdrawals.js';
 
 function createPool(status = 'PENDING_ADMIN_REVIEW') {
   const statements: Array<{ sql: string; values?: unknown[] }> = [];
@@ -32,9 +32,52 @@ function createPool(status = 'PENDING_ADMIN_REVIEW') {
   };
 }
 
+function createApprovalPool(status: string, kycStatus: string | null) {
+  const statements: string[] = [];
+  const client = {
+    async query(sql: string) {
+      statements.push(sql);
+      if (sql.includes('SELECT w.status, k.status AS kyc_status')) {
+        return { rows: [{ status, kyc_status: kycStatus }], rowCount: 1 };
+      }
+      if (sql.startsWith('UPDATE withdrawal_requests')) {
+        return { rows: [{ withdrawal_id: 'withdrawal-1' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {}
+  };
+  return {
+    pool: { connect: async () => client } as unknown as Pool,
+    statements
+  };
+}
+
 test('USDT transfer units convert $100 from four-decimal ledger units to six-decimal raw units', () => {
   assert.equal(usdtRawUnits('1000000'), '100000000');
   assert.equal(usdtRawUnits('12345'), '1234500');
+});
+
+test('withdrawal approval requires the latest KYC submission to be approved', async () => {
+  const { pool, statements } = createApprovalPool('PENDING_ADMIN_REVIEW', 'PENDING');
+  await assert.rejects(
+    approveWithdrawalRequest(pool, 'withdrawal-1', 'admin-1'),
+    (error: unknown) => error instanceof DomainError && error.statusCode === 403
+  );
+  assert.ok(!statements.some((sql) => sql.startsWith('UPDATE withdrawal_requests')));
+  assert.ok(statements.includes('ROLLBACK'));
+});
+
+test('approved KYC allows a pending withdrawal to enter dispatch review', async () => {
+  const { pool, statements } = createApprovalPool('PENDING_ADMIN_REVIEW', 'APPROVED');
+  const result = await approveWithdrawalRequest(pool, 'withdrawal-1', 'admin-1');
+
+  assert.deepEqual(result, {
+    withdrawalId: 'withdrawal-1',
+    status: 'APPROVED_PENDING_DISPATCH'
+  });
+  assert.ok(statements.some((sql) => sql.startsWith('UPDATE withdrawal_requests')));
+  assert.ok(statements.includes('COMMIT'));
 });
 
 test('withdrawal rejection refunds reserved funds and records the reason atomically', async () => {

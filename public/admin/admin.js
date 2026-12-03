@@ -8,8 +8,10 @@ let firebaseAuth = null;
 let adminSocket = null;
 let reconnectTimer = null;
 let activeWithdrawal = null;
+let activeKycSubmission = null;
 let authGeneration = 0;
 let currentQueue = [];
+let currentKycQueue = [];
 
 const elements = {
   authPanel: byId('auth-panel'),
@@ -21,6 +23,14 @@ const elements = {
   passwordReset: byId('password-reset'),
   dashboard: byId('dashboard'),
   dashboardMessage: byId('dashboard-message'),
+  accountsTab: byId('accounts-tab'),
+  withdrawalsTab: byId('withdrawals-tab'),
+  accountsPanel: byId('accounts-panel'),
+  withdrawalsPanel: byId('withdrawals-panel'),
+  accountsCount: byId('accounts-count'),
+  accountsStatusCount: byId('accounts-status-count'),
+  withdrawalsCount: byId('withdrawals-count'),
+  accountQueue: byId('account-queue'),
   sessionState: byId('session-state'),
   adminEmail: byId('admin-email'),
   signOut: byId('sign-out'),
@@ -44,7 +54,22 @@ const elements = {
   approve: byId('approve-withdrawal'),
   reject: byId('begin-reject'),
   rejectForm: byId('reject-form'),
-  rejectionReason: byId('rejection-reason')
+  rejectionReason: byId('rejection-reason'),
+  kycDialog: byId('kyc-review-dialog'),
+  kycReviewName: byId('kyc-review-name'),
+  kycReviewEmail: byId('kyc-review-email'),
+  kycReviewUserId: byId('kyc-review-user-id'),
+  kycReviewCountry: byId('kyc-review-country'),
+  kycReviewDocumentType: byId('kyc-review-document-type'),
+  kycReviewDocumentMime: byId('kyc-review-document-mime'),
+  kycReviewDocumentHash: byId('kyc-review-document-hash'),
+  kycReviewSubmissionId: byId('kyc-review-submission-id'),
+  kycReviewSubmitted: byId('kyc-review-submitted'),
+  kycReviewNote: byId('kyc-review-note'),
+  kycReviewMessage: byId('kyc-review-message'),
+  downloadKycDocument: byId('download-kyc-document'),
+  approveKyc: byId('approve-kyc'),
+  rejectKyc: byId('reject-kyc')
 };
 
 function showMessage(element, message, kind = '') {
@@ -94,6 +119,7 @@ function renderQueue(withdrawals) {
   currentQueue = withdrawals;
   elements.queue.replaceChildren();
   elements.queueCount.textContent = String(withdrawals.length);
+  elements.withdrawalsCount.textContent = String(withdrawals.length);
   if (!withdrawals.length) {
     const empty = createTextElement('div', 'empty-state', '');
     empty.append(
@@ -142,7 +168,7 @@ async function loadQueue() {
     const payload = await api('/api/admin/withdrawals/pending');
     const withdrawals = Array.isArray(payload?.withdrawals) ? payload.withdrawals : [];
     renderQueue(withdrawals);
-    showMessage(elements.dashboardMessage, '');
+    if (elements.dashboardMessage.dataset.kind === 'error') showMessage(elements.dashboardMessage, '');
 
     const params = new URLSearchParams(window.location.search);
     const withdrawalId = params.get('id');
@@ -158,6 +184,152 @@ async function loadQueue() {
   }
 }
 
+function renderKycQueue(submissions) {
+  currentKycQueue = submissions;
+  elements.accountQueue.replaceChildren();
+  elements.accountsCount.textContent = String(submissions.length);
+  elements.accountsStatusCount.textContent = String(submissions.length);
+  if (!submissions.length) {
+    const empty = createTextElement('div', 'empty-state', '');
+    empty.append(
+      createTextElement('strong', '', 'No identity submissions awaiting review'),
+      createTextElement('span', '', 'New account verification requests will appear here.')
+    );
+    elements.accountQueue.append(empty);
+    return;
+  }
+
+  for (const submission of submissions) {
+    const row = createTextElement('article', 'withdrawal-row kyc-row', '');
+    row.dataset.submissionId = submission.submissionId;
+    const details = createTextElement('div', 'kyc-details', '');
+    const holder = [submission.firstName, submission.lastName].filter(Boolean).join(' ') ||
+      'Account holder';
+    details.append(
+      createTextElement('strong', '', holder),
+      createTextElement('small', '', `${submission.email || 'No email'} · ${submission.userId}`),
+      createTextElement('small', '', `${submission.countryCode} · ${submission.documentType} · ${submission.documentMime}`),
+      createTextElement('small', '', `Submitted ${new Date(submission.submittedAt).toLocaleString()}`)
+    );
+    const actions = createTextElement('div', 'kyc-actions', '');
+    const review = createTextElement('button', 'button button-primary', 'Review identity');
+    review.type = 'button';
+    review.addEventListener('click', () => openKycReview(submission));
+    actions.append(review);
+    row.append(details, actions);
+    elements.accountQueue.append(row);
+  }
+}
+
+async function loadKycQueue() {
+  try {
+    const payload = await api('/api/admin/kyc/pending');
+    const submissions = Array.isArray(payload?.submissions) ? payload.submissions : [];
+    renderKycQueue(submissions);
+  } catch (error) {
+    elements.accountQueue.replaceChildren(
+      createTextElement('p', 'message', error.message || 'Account review queue could not be loaded.')
+    );
+    showMessage(elements.dashboardMessage, error.message, 'error');
+  }
+}
+
+async function refreshQueues() {
+  await Promise.all([loadQueue(), loadKycQueue()]);
+}
+
+function setActiveQueue(queue) {
+  const accountsActive = queue === 'accounts';
+  elements.accountsTab.classList.toggle('active', accountsActive);
+  elements.withdrawalsTab.classList.toggle('active', !accountsActive);
+  elements.accountsTab.setAttribute('aria-selected', String(accountsActive));
+  elements.withdrawalsTab.setAttribute('aria-selected', String(!accountsActive));
+  elements.accountsPanel.hidden = !accountsActive;
+  elements.withdrawalsPanel.hidden = accountsActive;
+}
+
+function openKycReview(submission) {
+  activeKycSubmission = submission;
+  elements.kycReviewName.textContent =
+    [submission.firstName, submission.lastName].filter(Boolean).join(' ') || 'Account holder';
+  elements.kycReviewEmail.textContent = submission.email || 'Not provided';
+  elements.kycReviewUserId.textContent = submission.userId || 'Unavailable';
+  elements.kycReviewCountry.textContent = submission.countryCode || 'Unavailable';
+  elements.kycReviewDocumentType.textContent = submission.documentType || 'Unavailable';
+  elements.kycReviewDocumentMime.textContent = submission.documentMime || 'Unavailable';
+  elements.kycReviewDocumentHash.textContent = submission.documentSha256 || 'Unavailable';
+  elements.kycReviewSubmissionId.textContent = submission.submissionId;
+  elements.kycReviewSubmitted.textContent =
+    `Submitted ${new Date(submission.submittedAt).toLocaleString()}`;
+  elements.kycReviewNote.value = '';
+  showMessage(elements.kycReviewMessage, '');
+  elements.approveKyc.disabled = false;
+  elements.rejectKyc.disabled = false;
+  elements.downloadKycDocument.disabled = false;
+  if (!elements.kycDialog.open) elements.kycDialog.showModal();
+}
+
+async function downloadIdentityDocument() {
+  if (!currentUser || !activeKycSubmission) {
+    throw new Error('Select an identity submission first.');
+  }
+  const token = await currentUser.getIdToken();
+  const response = await fetch(
+    `${apiBaseUrl}/api/admin/kyc/${encodeURIComponent(activeKycSubmission.submissionId)}/document`,
+    { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' }
+  );
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(typeof payload?.error === 'string'
+      ? payload.error
+      : 'Identity document could not be downloaded.');
+  }
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = `identity-document-${activeKycSubmission.submissionId}`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+}
+
+async function reviewKyc(status) {
+  if (!activeKycSubmission) return;
+  const reviewNote = elements.kycReviewNote.value.trim();
+  if (status === 'REJECTED' && !reviewNote) {
+    showMessage(elements.kycReviewMessage, 'Enter a reason before rejecting identity verification.', 'error');
+    elements.kycReviewNote.focus();
+    return;
+  }
+
+  elements.approveKyc.disabled = true;
+  elements.rejectKyc.disabled = true;
+  elements.downloadKycDocument.disabled = true;
+  showMessage(elements.kycReviewMessage, status === 'APPROVED'
+    ? 'Approving identity verification…'
+    : 'Rejecting identity verification…');
+  try {
+    await api(`/api/admin/kyc/${encodeURIComponent(activeKycSubmission.submissionId)}/review`, {
+      method: 'POST',
+      body: { status, ...(reviewNote ? { reviewNote } : {}) }
+    });
+    const message = status === 'APPROVED'
+      ? 'Identity verification approved. The account may now use services allowed for KYC-approved users.'
+      : 'Identity verification rejected with the review reason recorded.';
+    elements.kycDialog.close();
+    activeKycSubmission = null;
+    showMessage(elements.dashboardMessage, message, 'success');
+    await refreshQueues();
+  } catch (error) {
+    showMessage(elements.kycReviewMessage, error.message, 'error');
+  } finally {
+    elements.approveKyc.disabled = false;
+    elements.rejectKyc.disabled = false;
+    elements.downloadKycDocument.disabled = false;
+  }
+}
+
 function openReview(withdrawal) {
   activeWithdrawal = withdrawal;
   elements.reviewAmount.textContent = `${formatMoney(withdrawal.amount)} USDT`;
@@ -170,11 +342,15 @@ function openReview(withdrawal) {
   elements.explorerLink.href = `https://explorer.solana.com/address/${encodeURIComponent(withdrawal.destinationAddress)}`;
   elements.reviewRequestId.textContent = withdrawal.withdrawalId;
   elements.reviewCreated.textContent = `Submitted ${new Date(withdrawal.createdAt).toLocaleString()}`;
-  elements.reviewMessage.textContent = '';
+  showMessage(elements.reviewMessage, '');
   elements.rejectForm.hidden = true;
   elements.rejectionReason.value = '';
-  elements.approve.disabled = false;
+  const canApprove = withdrawal.kycStatus === 'APPROVED';
+  elements.approve.disabled = !canApprove;
   elements.reject.disabled = false;
+  if (!canApprove) {
+    showMessage(elements.reviewMessage, 'Latest KYC status is not approved. Review the account first.', 'error');
+  }
   if (!elements.dialog.open) elements.dialog.showModal();
 }
 
@@ -296,8 +472,8 @@ async function updatePushButton() {
 async function initializeAdminPanel(user) {
   currentUser = user;
   const generation = ++authGeneration;
-  elements.authPanel.hidden = Boolean(user);
-  elements.dashboard.hidden = !user;
+  elements.authPanel.hidden = false;
+  elements.dashboard.hidden = true;
   elements.signOut.hidden = !user;
   elements.adminEmail.hidden = !user;
   elements.sessionState.textContent = user ? 'VERIFYING ADMIN ACCESS' : 'SIGN IN REQUIRED';
@@ -309,23 +485,35 @@ async function initializeAdminPanel(user) {
   window.clearTimeout(reconnectTimer);
   if (!user) {
     elements.realtimeState.textContent = 'Real-time alerts disconnected';
+    showMessage(elements.authMessage, '');
+    showMessage(elements.dashboardMessage, '');
     return;
   }
 
   try {
     await user.getIdToken(true);
-    await loadQueue();
+    await api('/api/admin/withdrawals/pending');
     if (generation !== authGeneration) return;
     elements.sessionState.textContent = 'ADMIN SESSION';
+    elements.authPanel.hidden = true;
+    elements.dashboard.hidden = false;
+    await refreshQueues();
+    if (generation !== authGeneration) return;
     await updatePushButton();
+    if (generation !== authGeneration) return;
     connectRealtime();
   } catch (error) {
+    if (generation !== authGeneration) return;
     elements.sessionState.textContent = 'ACCESS CHECK FAILED';
-    showMessage(elements.dashboardMessage, error.message, 'error');
+    elements.authPanel.hidden = false;
+    elements.dashboard.hidden = true;
+    showMessage(elements.authMessage, error.message, 'error');
   }
 }
 
-elements.refreshQueue.addEventListener('click', loadQueue);
+elements.accountsTab.addEventListener('click', () => setActiveQueue('accounts'));
+elements.withdrawalsTab.addEventListener('click', () => setActiveQueue('withdrawals'));
+elements.refreshQueue.addEventListener('click', refreshQueues);
 elements.pushToggle.addEventListener('click', async () => {
   elements.pushToggle.disabled = true;
   try {
@@ -440,6 +628,25 @@ elements.rejectForm.addEventListener('submit', async (event) => {
     elements.approve.disabled = false;
     elements.reject.disabled = false;
   }
+});
+
+elements.downloadKycDocument.addEventListener('click', async () => {
+  elements.downloadKycDocument.disabled = true;
+  try {
+    await downloadIdentityDocument();
+    showMessage(elements.kycReviewMessage, 'Identity document downloaded. Access has been logged.', 'success');
+  } catch (error) {
+    showMessage(elements.kycReviewMessage, error.message, 'error');
+  } finally {
+    elements.downloadKycDocument.disabled = false;
+  }
+});
+elements.approveKyc.addEventListener('click', () => void reviewKyc('APPROVED'));
+elements.rejectKyc.addEventListener('click', () => void reviewKyc('REJECTED'));
+byId('dismiss-kyc-review').addEventListener('click', () => elements.kycDialog.close());
+elements.kycDialog.addEventListener('close', () => {
+  activeKycSubmission = null;
+  elements.kycReviewNote.value = '';
 });
 
 byId('dismiss-review').addEventListener('click', () => elements.dialog.close());

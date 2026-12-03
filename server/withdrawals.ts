@@ -235,6 +235,30 @@ export async function approveWithdrawalRequest(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const request = await client.query<{ status: string; kyc_status: string | null }>(
+      `SELECT w.status, k.status AS kyc_status
+       FROM withdrawal_requests w
+       LEFT JOIN LATERAL (
+         SELECT status
+         FROM kyc_submissions
+         WHERE firebase_uid = w.user_id
+         ORDER BY created_at DESC
+         LIMIT 1
+       ) k ON TRUE
+       WHERE w.withdrawal_id = $1
+       FOR UPDATE OF w`,
+      [withdrawalId]
+    );
+    if (!request.rows[0]) throw new DomainError('Withdrawal request not found.', 404);
+    if (request.rows[0].status !== 'PENDING_ADMIN_REVIEW') {
+      throw new DomainError(
+        `Withdrawal request cannot be approved from status ${request.rows[0].status}.`,
+        409
+      );
+    }
+    if (request.rows[0].kyc_status !== 'APPROVED') {
+      throw new DomainError('Latest identity verification must be approved before dispatch.', 403);
+    }
     const result = await client.query<{ withdrawal_id: string }>(
       `UPDATE withdrawal_requests
        SET status = 'APPROVED_PENDING_DISPATCH',
@@ -246,15 +270,7 @@ export async function approveWithdrawalRequest(
       [withdrawalId, adminUid]
     );
     if (!result.rows[0]) {
-      const existing = await client.query<{ status: string }>(
-        'SELECT status FROM withdrawal_requests WHERE withdrawal_id = $1 FOR UPDATE',
-        [withdrawalId]
-      );
-      if (!existing.rows[0]) throw new DomainError('Withdrawal request not found.', 404);
-      throw new DomainError(
-        `Withdrawal request cannot be approved from status ${existing.rows[0].status}.`,
-        409
-      );
+      throw new DomainError('Withdrawal request changed before it could be approved.', 409);
     }
     await client.query('COMMIT');
     return { withdrawalId, status: 'APPROVED_PENDING_DISPATCH' };
