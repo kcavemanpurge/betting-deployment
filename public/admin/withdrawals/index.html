@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090d13">
+  <meta name="description" content="Secure Sovereign Bets withdrawal review terminal.">
+  <link rel="manifest" href="/admin/admin-manifest.json">
+  <link rel="icon" href="/admin/admin-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <title>Sovereign Admin | Withdrawal Review</title>
+</head>
+<body>
+  <main class="admin-shell">
+    <header class="admin-header">
+      <a class="brand" href="/" aria-label="Sovereign Bets home">
+        <img src="/admin/admin-icon.svg" alt="" width="42" height="42">
+        <span><strong>SOVEREIGN <i>ADMIN</i></strong><small>WITHDRAWAL REVIEW TERMINAL</small></span>
+      </a>
+      <div class="header-state">
+        <span id="session-state" class="state-chip">SIGN IN REQUIRED</span>
+        <span id="admin-email" class="admin-email" hidden></span>
+        <button id="sign-out" class="button button-outline" type="button" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <section id="auth-panel" class="auth-panel" aria-labelledby="auth-title">
+      <div class="panel-intro">
+        <p class="eyebrow">RESTRICTED ACCESS</p>
+        <h1 id="auth-title">Admin sign in</h1>
+        <p>Sign in with an account that has a verified Firebase <code>admin: true</code> claim.</p>
+      </div>
+      <form id="auth-form" class="auth-form">
+        <label for="auth-email">Email address</label>
+        <input id="auth-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+        <label for="auth-password">Password</label>
+        <input id="auth-password" name="password" type="password" autocomplete="current-password" minlength="6" required>
+        <button class="button button-primary" type="submit">Sign in securely</button>
+      </form>
+      <div class="auth-secondary">
+        <button id="google-sign-in" class="button button-outline" type="button">Continue with Google</button>
+        <button id="password-reset" class="text-button" type="button">Reset password</button>
+      </div>
+      <p id="auth-message" class="message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="dashboard" class="dashboard" hidden aria-labelledby="dashboard-title">
+      <div class="dashboard-heading">
+        <div>
+          <p class="eyebrow">OPERATIONS · WITHDRAWALS</p>
+          <h1 id="dashboard-title">Approval queue</h1>
+          <p class="muted">Approvals authorize the server worker to dispatch a real Solana transfer.</p>
+        </div>
+        <div class="dashboard-actions">
+          <button id="push-toggle" class="button button-outline" type="button">Enable device notifications</button>
+          <button id="refresh-queue" class="button button-primary" type="button">Refresh queue</button>
+        </div>
+      </div>
+
+      <div class="queue-status">
+        <span><i class="live-dot"></i><strong id="queue-count">0</strong> PENDING REVIEW</span>
+        <span id="realtime-state">Real-time alerts disconnected</span>
+      </div>
+      <p id="dashboard-message" class="message" role="status" aria-live="polite"></p>
+      <div id="withdrawal-queue" class="withdrawal-queue" aria-live="polite">
+        <div class="empty-state"><strong>Loading requests…</strong><span>Pending requests appear here after the API responds.</span></div>
+      </div>
+      <p class="security-note">Risk scoring is not available. Verify identity and destination details independently before taking action.</p>
+    </section>
+  </main>
+
+  <dialog id="review-dialog" class="review-dialog" aria-labelledby="review-title">
+    <form method="dialog" class="dialog-close-form">
+      <button class="close-button" aria-label="Close review">×</button>
+    </form>
+    <div class="dialog-heading">
+      <div><p class="eyebrow">MANUAL REVIEW</p><h2 id="review-title">Withdrawal request</h2></div>
+      <span id="review-status" class="state-chip state-pending">PENDING REVIEW</span>
+    </div>
+    <div class="review-grid">
+      <div class="review-field"><small>REQUESTED AMOUNT</small><strong id="review-amount">—</strong></div>
+      <div class="review-field"><small>USDT RAW UNITS · 6 DECIMALS</small><strong id="review-raw-units">—</strong></div>
+      <div class="review-field"><small>USER ID</small><code id="review-user-id">—</code></div>
+      <div class="review-field"><small>EMAIL</small><strong id="review-email">—</strong></div>
+      <div class="review-field"><small>IDENTITY VERIFICATION</small><strong id="review-kyc">—</strong></div>
+      <div class="review-field"><small>REMAINING WITHDRAWABLE BALANCE</small><strong id="review-balance">—</strong></div>
+      <div class="review-field review-wide">
+        <small>DESTINATION WALLET</small>
+        <div class="wallet-line"><code id="review-wallet">—</code><button id="copy-wallet" class="button button-outline" type="button">Copy</button></div>
+        <a id="explorer-link" class="explorer-link" href="#" target="_blank" rel="noopener noreferrer">Open address in Solana Explorer ↗</a>
+      </div>
+      <div class="review-field review-wide"><small>REQUEST DETAILS</small><code id="review-request-id">—</code><span id="review-created" class="muted"></span></div>
+    </div>
+    <div class="risk-note"><strong>Risk flags:</strong> automated risk scoring is unavailable; no risk flags are inferred by this terminal.</div>
+    <p id="review-message" class="message" role="status" aria-live="polite"></p>
+    <div class="review-actions">
+      <button id="dismiss-review" class="button button-outline" type="button">Dismiss</button>
+      <button id="begin-reject" class="button button-danger" type="button">Reject &amp; refund</button>
+      <button id="approve-withdrawal" class="button button-primary" type="button">Approve &amp; dispatch</button>
+    </div>
+    <form id="reject-form" class="reject-form" hidden>
+      <label for="rejection-reason">Reason for rejection</label>
+      <textarea id="rejection-reason" maxlength="500" required></textarea>
+      <div class="review-actions">
+        <button id="cancel-reject" class="button button-outline" type="button">Cancel</button>
+        <button class="button button-danger" type="submit">Confirm rejection &amp; refund</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/config.js"></script>
+  <script type="module" src="/admin/admin.js"></script>
+</body>
+</html>

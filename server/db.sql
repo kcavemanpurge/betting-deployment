@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS wagers (
     fixture_id UUID REFERENCES visual_football_fixtures (fixture_id),
     market_id UUID REFERENCES football_markets (market_id),
     round_id UUID REFERENCES aviator_rounds (round_id),
+    queued_after_round_id UUID REFERENCES aviator_rounds (round_id),
     selection_key TEXT,
     stake_units BIGINT NOT NULL CHECK (stake_units > 0),
     promo_stake_units BIGINT NOT NULL CHECK (promo_stake_units >= 0),
@@ -156,7 +157,7 @@ CREATE TABLE IF NOT EXISTS wagers (
         settled_multiplier_x10000 IS NULL OR settled_multiplier_x10000 >= 10000
     ),
     status TEXT NOT NULL DEFAULT 'OPEN'
-        CHECK (status IN ('OPEN', 'WON', 'LOST', 'CASHED_OUT', 'AUTO_CASHED_OUT', 'CRASHED')),
+        CHECK (status IN ('OPEN', 'QUEUED', 'WON', 'LOST', 'CASHED_OUT', 'AUTO_CASHED_OUT', 'CRASHED')),
     payout_units BIGINT NOT NULL DEFAULT 0 CHECK (payout_units >= 0),
     idempotency_key TEXT NOT NULL,
     request_hash CHAR(64) NOT NULL,
@@ -165,19 +166,28 @@ CREATE TABLE IF NOT EXISTS wagers (
     CHECK (stake_units = promo_stake_units + withdrawable_stake_units),
     CHECK (
         (wager_type = 'FOOTBALL' AND fixture_id IS NOT NULL AND market_id IS NOT NULL
-            AND round_id IS NULL AND selection_key IS NOT NULL AND odds_x10000 >= 10000
+            AND round_id IS NULL AND queued_after_round_id IS NULL
+            AND selection_key IS NOT NULL AND odds_x10000 >= 10000
             AND auto_cashout_x10000 IS NULL)
         OR
         (wager_type = 'AVIATOR' AND fixture_id IS NULL AND market_id IS NULL
-            AND round_id IS NOT NULL AND selection_key IS NULL AND odds_x10000 IS NULL
+            AND selection_key IS NULL AND odds_x10000 IS NULL
+            AND (
+                (status = 'QUEUED' AND round_id IS NULL AND queued_after_round_id IS NOT NULL)
+                OR (status <> 'QUEUED' AND round_id IS NOT NULL AND queued_after_round_id IS NULL)
+            )
             AND (auto_cashout_x10000 IS NULL OR auto_cashout_x10000 BETWEEN 10000 AND 1000000))
     ),
     UNIQUE (user_id, idempotency_key)
 );
+ALTER TABLE wagers
+    ADD COLUMN IF NOT EXISTS queued_after_round_id UUID REFERENCES aviator_rounds (round_id);
 CREATE INDEX IF NOT EXISTS wagers_fixture_open
     ON wagers (fixture_id, status, user_id) WHERE wager_type = 'FOOTBALL';
 CREATE INDEX IF NOT EXISTS wagers_round_open
     ON wagers (round_id, status, user_id) WHERE wager_type = 'AVIATOR';
+CREATE INDEX IF NOT EXISTS wagers_aviator_queue
+    ON wagers (queued_after_round_id, placed_at) WHERE status = 'QUEUED';
 CREATE INDEX IF NOT EXISTS wagers_user_recent ON wagers (user_id, placed_at DESC);
 
 CREATE TABLE IF NOT EXISTS ledger_entries (
@@ -233,6 +243,9 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     dispatch_error TEXT,
     approved_by TEXT,
     approved_at TIMESTAMPTZ,
+    rejected_by TEXT,
+    rejected_at TIMESTAMPTZ,
+    rejection_reason TEXT,
     dispatch_transaction TEXT,
     dispatch_blockhash TEXT,
     dispatch_last_valid_block_height BIGINT,
@@ -247,3 +260,14 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_pending
 CREATE INDEX IF NOT EXISTS withdrawal_requests_dispatch_queue
     ON withdrawal_requests (created_at)
     WHERE status IN ('APPROVED_PENDING_DISPATCH', 'SIGNED', 'BROADCAST');
+
+CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+    subscription_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    admin_uid TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    subscription JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS admin_push_subscriptions_admin
+    ON admin_push_subscriptions (admin_uid);

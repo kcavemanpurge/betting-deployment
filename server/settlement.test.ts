@@ -9,6 +9,7 @@ import {
   INITIAL_PROMO_UNITS,
   multiplierForElapsedMs,
   parseUnits,
+  placeAviatorWager,
   settleFootballFixture,
   validateIdempotencyKey
 } from './settlement.js';
@@ -50,6 +51,130 @@ test('crash multiplier is deterministic, at least 1x, and capped', () => {
   seed.writeUInt32BE(9999, 0);
   assert.equal(deriveCrashMultiplierX10000(seed, 500_000n), 500_000n);
   assert.equal(deriveCrashMultiplierX10000(Buffer.alloc(32), 500_000n), 10_000n);
+});
+
+function createAviatorWagerPool(roundStatus: 'BETTING' | 'RUNNING' | 'CRASHED') {
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  const roundId = 'c5b10a40-b658-412a-99ae-95c3da756651';
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('FROM wagers WHERE user_id = $1 AND idempotency_key = $2')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('FROM aviator_rounds') && sql.includes('WHERE round_id = $1')) {
+        return {
+          rows: roundStatus === 'CRASHED' ? [] : [{
+            round_id: roundId,
+            status: roundStatus,
+            server_seed: 'server-seed',
+            seed_reveal: null,
+            crash_multiplier_x10000: '25000',
+            current_multiplier_x10000: '10000',
+            betting_closes_at: new Date(Date.now() + 60_000),
+            started_at: roundStatus === 'RUNNING' ? new Date() : null
+          }],
+          rowCount: roundStatus === 'CRASHED' ? 0 : 1
+        };
+      }
+      if (sql.includes('FROM users WHERE firebase_uid = $1 FOR UPDATE')) {
+        return {
+          rows: [{
+            firebase_uid: 'user-aviator',
+            email: 'aviator@example.test',
+            promo_balance: '500000',
+            withdrawable_balance: '500000'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('INSERT INTO wagers')) {
+        return {
+          rows: [{
+            wager_id: 'a1b10a40-b658-412a-99ae-95c3da756651',
+            user_id: 'user-aviator',
+            wager_type: 'AVIATOR',
+            fixture_id: null,
+            market_id: null,
+            round_id: values?.[1] ?? null,
+            queued_after_round_id: values?.[2] ?? null,
+            selection_key: null,
+            stake_units: values?.[3],
+            promo_stake_units: values?.[4],
+            withdrawable_stake_units: values?.[5],
+            odds_x10000: null,
+            auto_cashout_x10000: values?.[6] ?? null,
+            status: values?.[7],
+            payout_units: '0',
+            request_hash: values?.[9]
+          }],
+          rowCount: 1
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+  return { pool, roundId, statements };
+}
+
+test('Aviator wagers are placed against the selected open round and reserve stake', async () => {
+  const { pool, roundId, statements } = createAviatorWagerPool('BETTING');
+  const wager = await placeAviatorWager(pool, {
+    userId: 'user-aviator',
+    roundId,
+    stake: '25.0000',
+    autoCashout: '2.0000',
+    idempotencyKey: 'aviator-open-round-1'
+  });
+
+  assert.equal(wager.status, 'OPEN');
+  assert.equal(wager.roundId, roundId);
+  const insert = statements.find(({ sql }) => sql.includes('INSERT INTO wagers'));
+  assert.equal(insert?.values?.[1], roundId);
+  assert.equal(insert?.values?.[2], null);
+  assert.ok(statements.some(({ sql }) => sql.includes('SET promo_balance = promo_balance -')));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'AVIATOR_STAKE'
+  ));
+});
+
+test('Aviator wagers submitted during a flight are queued and reserve stake', async () => {
+  const { pool, roundId, statements } = createAviatorWagerPool('RUNNING');
+  const wager = await placeAviatorWager(pool, {
+    userId: 'user-aviator',
+    roundId,
+    stake: '25.0000',
+    idempotencyKey: 'aviator-queue-round-1'
+  });
+
+  assert.equal(wager.status, 'QUEUED');
+  assert.equal(wager.roundId, null);
+  assert.equal(wager.queuedAfterRoundId, roundId);
+  const insert = statements.find(({ sql }) => sql.includes('INSERT INTO wagers'));
+  assert.equal(insert?.values?.[1], null);
+  assert.equal(insert?.values?.[2], roundId);
+  assert.equal(insert?.values?.[7], 'QUEUED');
+  assert.ok(statements.some(({ sql }) => sql.includes('SET promo_balance = promo_balance -')));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'AVIATOR_STAKE'
+  ));
+});
+
+test('Aviator wagers reject a stale or crashed round without debiting balance', async () => {
+  const { pool, roundId, statements } = createAviatorWagerPool('CRASHED');
+  await assert.rejects(
+    placeAviatorWager(pool, {
+      userId: 'user-aviator',
+      roundId,
+      stake: '25.0000',
+      idempotencyKey: 'aviator-stale-round-1'
+    }),
+    (error: unknown) => error instanceof DomainError && error.statusCode === 409
+  );
+  assert.ok(!statements.some(({ sql }) => sql.includes('INSERT INTO wagers')));
+  assert.ok(!statements.some(({ sql }) => sql.includes('SET promo_balance = promo_balance -')));
 });
 
 test('idempotency keys are bounded and safe for storage', () => {

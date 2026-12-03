@@ -4,6 +4,7 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { isSupportedVerifiedIdentity } from './authIdentity.js';
 import type { Pool } from 'pg';
 import { z, ZodError } from 'zod';
+import { AdminPushService } from './adminPushService.js';
 import {
   cashoutFootballWager,
   cashoutAviatorWager,
@@ -18,7 +19,12 @@ import {
   settleFootballFixture,
   validateIdempotencyKey
 } from './settlement.js';
-import { approveWithdrawalRequest, requestWithdrawal } from './withdrawals.js';
+import {
+  approveWithdrawalRequest,
+  rejectWithdrawalRequest,
+  requestWithdrawal,
+  usdtRawUnits
+} from './withdrawals.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 import { supportedLeagues } from './footballFeedWorker.js';
 import {
@@ -47,6 +53,7 @@ const footballWagerSchema = z.object({
 }).strict();
 
 const aviatorWagerSchema = z.object({
+  roundId: z.string().uuid(),
   stake: z.string().max(32),
   autoCashout: z.string().max(32).optional()
 }).strict();
@@ -58,6 +65,12 @@ const cashoutSchema = z.object({
 const withdrawalSchema = z.object({
   amount: z.string().max(32),
   destinationAddress: z.string().min(32).max(44)
+}).strict();
+const withdrawalRejectionSchema = z.object({
+  reason: z.string().trim().min(1).max(500)
+}).strict();
+const pushUnsubscribeSchema = z.object({
+  endpoint: z.string().url().max(2048)
 }).strict();
 const accountProfileSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
@@ -230,7 +243,9 @@ const publicErrorHandler: ErrorRequestHandler = (error: unknown, _req, res, _nex
 export function createApiRouter(
   pool: Pool,
   verifyToken: TokenVerifier,
-  getGrowthRate: () => number
+  getGrowthRate: () => number,
+  pushService: AdminPushService,
+  notifyWithdrawalCreated: (withdrawalId: string, createdAt: string) => Promise<void>
 ): Router {
   const router = Router();
 
@@ -360,15 +375,26 @@ export function createApiRouter(
         const wagers = await pool.query<{
           wager_id: string;
           status: string;
+          round_id: string | null;
+          queued_after_round_id: string | null;
+          stake_units: string;
           auto_cashout_x10000: string | null;
         }>(
-          `SELECT wager_id, status, auto_cashout_x10000
+          `SELECT wager_id, status, round_id, queued_after_round_id,
+                  stake_units, auto_cashout_x10000
            FROM wagers
-           WHERE user_id = $1 AND wager_type = 'AVIATOR' AND status = 'OPEN'
+           WHERE user_id = $1 AND wager_type = 'AVIATOR' AND status IN ('OPEN', 'QUEUED')
            ORDER BY placed_at DESC`,
           [user.firebase_uid]
         );
-        response.aviator_wagers = wagers.rows;
+        response.aviator_wagers = wagers.rows.map((wager) => ({
+          wager_id: wager.wager_id,
+          status: wager.status,
+          round_id: wager.round_id,
+          queued_after_round_id: wager.queued_after_round_id,
+          stake: formatUnits(wager.stake_units),
+          auto_cashout_x10000: wager.auto_cashout_x10000
+        }));
       }
       res.json(response);
     } catch (error) {
@@ -1000,6 +1026,12 @@ export function createApiRouter(
         destinationAddress: body.destinationAddress,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
       });
+      if (withdrawal.created) {
+        void notifyWithdrawalCreated(withdrawal.withdrawalId, withdrawal.createdAt)
+          .catch((error: unknown) => {
+            console.error('[WITHDRAWAL] Admin notification could not be delivered.', error);
+          });
+      }
       res.status(withdrawal.created ? 201 : 200).json({ withdrawal });
     } catch (error) {
       next(error);
@@ -1015,27 +1047,89 @@ export function createApiRouter(
         destination_address: string;
         token_mint: string;
         created_at: Date;
+        email: string | null;
+        first_name: string | null;
+        last_name: string | null;
+        withdrawable_balance: string;
+        kyc_status: string | null;
       }>(
-        `SELECT withdrawal_id, user_id, amount_units, destination_address, token_mint, created_at
-         FROM withdrawal_requests
-         WHERE status = 'PENDING_ADMIN_REVIEW'
-         ORDER BY created_at
+        `SELECT w.withdrawal_id, w.user_id, w.amount_units, w.destination_address,
+                w.token_mint, w.created_at, u.email, p.first_name, p.last_name,
+                u.withdrawable_balance, k.status AS kyc_status
+         FROM withdrawal_requests w
+         JOIN users u ON u.firebase_uid = w.user_id
+         LEFT JOIN account_profiles p ON p.firebase_uid = w.user_id
+         LEFT JOIN LATERAL (
+           SELECT status
+           FROM kyc_submissions
+           WHERE firebase_uid = w.user_id
+           ORDER BY created_at DESC
+           LIMIT 1
+         ) k ON TRUE
+         WHERE w.status = 'PENDING_ADMIN_REVIEW'
+         ORDER BY w.created_at
          LIMIT 100`
       );
       res.json({
         withdrawals: result.rows.map((row) => ({
           withdrawalId: row.withdrawal_id,
           userId: row.user_id,
+          email: row.email,
+          displayName: [row.first_name, row.last_name].filter(Boolean).join(' ') || null,
           amount: formatUnits(row.amount_units),
+          rawUnits: usdtRawUnits(row.amount_units),
           destinationAddress: row.destination_address,
           tokenMint: row.token_mint,
-          createdAt: row.created_at.toISOString()
+          createdAt: row.created_at.toISOString(),
+          remainingWithdrawableBalance: formatUnits(row.withdrawable_balance),
+          kycStatus: row.kyc_status ?? 'NOT_SUBMITTED',
+          riskScoringAvailable: false,
+          riskFlags: []
         }))
       });
     } catch (error) {
       next(error);
     }
   });
+
+  router.get(
+    '/admin/push/vapid-public-key',
+    authenticate(verifyToken, false, true),
+    (_req, res, next) => {
+      try {
+        res.json({ publicKey: pushService.getPublicKey() });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/push/subscriptions',
+    authenticate(verifyToken, false, true),
+    async (req, res, next) => {
+      try {
+        await pushService.saveSubscription(identityFrom(req).uid, req.body);
+        res.status(201).json({ registered: true });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.delete(
+    '/admin/push/subscriptions',
+    authenticate(verifyToken, false, true),
+    async (req, res, next) => {
+      try {
+        const body = parseBody(pushUnsubscribeSchema, req.body);
+        await pushService.removeSubscription(identityFrom(req).uid, body.endpoint);
+        res.status(204).end();
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   router.post(
     '/admin/withdrawals/:withdrawalId/approve',
@@ -1050,6 +1144,27 @@ export function createApiRouter(
           identityFrom(req).uid
         );
         res.status(202).json({ withdrawal: result });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.post(
+    '/admin/withdrawals/:withdrawalId/reject',
+    authenticate(verifyToken, false, true),
+    async (req, res, next) => {
+      try {
+        const withdrawalId = z.string().uuid().safeParse(req.params.withdrawalId);
+        if (!withdrawalId.success) throw new DomainError('A valid withdrawal ID is required.', 400);
+        const body = parseBody(withdrawalRejectionSchema, req.body);
+        const result = await rejectWithdrawalRequest(
+          pool,
+          withdrawalId.data,
+          identityFrom(req).uid,
+          body.reason
+        );
+        res.json({ withdrawal: result });
       } catch (error) {
         next(error);
       }
@@ -1081,6 +1196,7 @@ export function createApiRouter(
       if (body.autoCashout !== undefined) parseUnits(body.autoCashout);
       const wager = await placeAviatorWager(pool, {
         userId: identity.uid,
+        roundId: body.roundId,
         stake: body.stake,
         autoCashout: body.autoCashout,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))

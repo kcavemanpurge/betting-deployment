@@ -25,9 +25,15 @@ services:
         sync: false
       - key: SOLANA_FEE_PAYER_PUBLIC_KEY
         sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
       - key: SOLANA_USDT_MINT
         value: Es9vMFrzaCERmJfrF4H2FYD4KConKY11MccE8BenwNYB
       - key: AVIATOR_GROWTH_RATE
         value: "0.06"
       - key: AVIATOR_BETTING_WINDOW_MS
-        value: "10000"
+        value: "120000"

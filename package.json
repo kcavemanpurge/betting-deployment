@@ -10,8 +10,8 @@
     "dev": "tsx watch server/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "tsx --test server/settlement.test.ts server/solanaServices.test.ts server/solanaWithdrawalWorker.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts server/authIdentity.test.ts",
-    "check": "npm run build && node --check public/app.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
+    "test": "tsx --test server/settlement.test.ts server/aviatorWorker.test.ts server/solanaServices.test.ts server/solanaWithdrawalWorker.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts server/authIdentity.test.ts server/withdrawals.test.ts server/adminPushService.test.ts server/adminRealtime.test.ts server/adminRouter.test.ts",
+    "check": "npm run build && node --check public/app.js && node --check public/admin/admin.js && node --check public/admin/sw.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
     "migrate": "tsx server/migrate.ts",
     "config:public": "node scripts/configure-public.mjs",
     "deploy:hosting": "npm run config:public && firebase deploy --only hosting --project gen-lang-client-0423539302"
@@ -35,6 +35,7 @@
     "@types/express": "^4.17.21",
     "@types/node": "^22.13.10",
     "@types/pg": "^8.11.11",
+    "@types/web-push": "^3.6.4",
     "@types/ws": "^8.5.14",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"

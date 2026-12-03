@@ -32,7 +32,7 @@ export interface PublicAviatorRound {
 }
 
 const scale = 10_000n;
-const bettingWindowMs = positiveInteger(process.env.AVIATOR_BETTING_WINDOW_MS, 10_000);
+const bettingWindowMs = positiveInteger(process.env.AVIATOR_BETTING_WINDOW_MS, 120_000);
 const tickIntervalMs = positiveInteger(process.env.AVIATOR_TICK_INTERVAL_MS, 250);
 const growthRate = positiveNumber(process.env.AVIATOR_GROWTH_RATE, 0.06);
 const maxMultiplierX10000 = BigInt(
@@ -103,14 +103,39 @@ async function createRound(client: PoolClient, now: Date): Promise<RoundRow> {
   return row;
 }
 
-async function tick(pool: Pool): Promise<PublicAviatorRound> {
+async function activateQueuedAviatorWagers(
+  client: PoolClient,
+  roundId: string,
+  previousRoundId: string
+): Promise<void> {
+  await client.query(
+    `UPDATE wagers
+     SET round_id = $1, queued_after_round_id = NULL, status = 'OPEN'
+     WHERE wager_type = 'AVIATOR' AND status = 'QUEUED'
+       AND queued_after_round_id = $2`,
+    [roundId, previousRoundId]
+  );
+}
+
+export async function tickAviatorRound(
+  pool: Pool,
+  now = new Date()
+): Promise<PublicAviatorRound> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     let round = await loadActiveRound(client);
     if (!round) {
       try {
-        round = await createRound(client, new Date());
+        const previous = await client.query<{ round_id: string }>(
+          `SELECT round_id FROM aviator_rounds
+           WHERE status = 'CRASHED' ORDER BY crashed_at DESC LIMIT 1`
+        );
+        round = await createRound(client, now);
+        const previousRoundId = previous.rows[0]?.round_id;
+        if (previousRoundId) {
+          await activateQueuedAviatorWagers(client, round.round_id, previousRoundId);
+        }
       } catch (error) {
         if (!isUniqueViolation(error)) throw error;
         await client.query('ROLLBACK');
@@ -118,7 +143,6 @@ async function tick(pool: Pool): Promise<PublicAviatorRound> {
       }
     }
 
-    const now = new Date();
     if (round.status === 'BETTING' && round.betting_closes_at.getTime() <= now.getTime()) {
       const started = await client.query<RoundRow>(
         `UPDATE aviator_rounds SET status = 'RUNNING', started_at = $2
@@ -194,7 +218,7 @@ export async function runAviatorLoop(
   let delayMs = tickIntervalMs;
   while (!signal?.aborted) {
     try {
-      publish(await tick(pool));
+      publish(await tickAviatorRound(pool));
       delayMs = tickIntervalMs;
     } catch (error) {
       console.error('[AVIATOR] Round worker tick failed.', error);

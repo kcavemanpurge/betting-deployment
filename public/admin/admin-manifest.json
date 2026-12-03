@@ -1,0 +1,19 @@
+{
+  "id": "/admin/withdrawals",
+  "name": "Sovereign Admin",
+  "short_name": "Sovereign Admin",
+  "description": "Secure withdrawal review terminal for Sovereign Bets.",
+  "start_url": "/admin/withdrawals",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#090d13",
+  "theme_color": "#090d13",
+  "icons": [
+    {
+      "src": "/admin/admin-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -59,6 +59,10 @@ export interface WithdrawalResponse {
   created: boolean;
 }
 
+export function usdtRawUnits(amountUnits: string): string {
+  return (BigInt(amountUnits) * 100n).toString();
+}
+
 export function configuredUsdtMint(): string {
   const configured = process.env.SOLANA_USDT_MINT?.trim() || OFFICIAL_SOLANA_USDT_MINT;
   if (configured !== OFFICIAL_SOLANA_USDT_MINT) {
@@ -254,6 +258,80 @@ export async function approveWithdrawalRequest(
     }
     await client.query('COMMIT');
     return { withdrawalId, status: 'APPROVED_PENDING_DISPATCH' };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function rejectWithdrawalRequest(
+  pool: Pool,
+  withdrawalId: string,
+  adminUid: string,
+  rejectionReason: string
+): Promise<{ withdrawalId: string; status: 'REJECTED' }> {
+  const reason = rejectionReason.trim();
+  if (!reason || reason.length > 500) {
+    throw new DomainError('A rejection reason between 1 and 500 characters is required.', 400);
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query<{
+      user_id: string;
+      amount_units: string;
+      status: WithdrawalStatus;
+    }>(
+      `SELECT user_id, amount_units, status
+       FROM withdrawal_requests
+       WHERE withdrawal_id = $1
+       FOR UPDATE`,
+      [withdrawalId]
+    );
+    const withdrawal = result.rows[0];
+    if (!withdrawal) throw new DomainError('Withdrawal request not found.', 404);
+    if (withdrawal.status !== 'PENDING_ADMIN_REVIEW') {
+      throw new DomainError(
+        `Withdrawal request cannot be rejected from status ${withdrawal.status}.`,
+        409
+      );
+    }
+
+    const refund = await client.query(
+      `UPDATE users
+       SET withdrawable_balance = withdrawable_balance + $2, updated_at = NOW()
+       WHERE firebase_uid = $1`,
+      [withdrawal.user_id, withdrawal.amount_units]
+    );
+    if (refund.rowCount !== 1) throw new DomainError('Account not found for withdrawal refund.', 404);
+
+    await client.query(
+      `INSERT INTO ledger_entries
+        (user_id, entry_type, promo_delta, withdrawable_delta, idempotency_key)
+       VALUES ($1, 'WITHDRAWAL_REFUND', 0, $2, $3)`,
+      [
+        withdrawal.user_id,
+        withdrawal.amount_units,
+        `withdrawal-refund:${withdrawalId}`
+      ]
+    );
+
+    const rejected = await client.query(
+      `UPDATE withdrawal_requests
+       SET status = 'REJECTED', rejected_by = $2, rejected_at = NOW(),
+           rejection_reason = $3
+       WHERE withdrawal_id = $1 AND status = 'PENDING_ADMIN_REVIEW'`,
+      [withdrawalId, adminUid, reason]
+    );
+    if (rejected.rowCount !== 1) {
+      throw new DomainError('Withdrawal request changed while it was being reviewed.', 409);
+    }
+
+    await client.query('COMMIT');
+    return { withdrawalId, status: 'REJECTED' };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

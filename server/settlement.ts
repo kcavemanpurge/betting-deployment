@@ -35,6 +35,7 @@ interface WagerRow extends QueryResultRow {
   market_id: string | null;
   vfs_market_id?: string | null;
   round_id: string | null;
+  queued_after_round_id?: string | null;
   vfs_round_id?: string | null;
   selection_key: string | null;
   stake_units: string;
@@ -182,7 +183,8 @@ async function findExistingWager(
   requestHash: string
 ): Promise<WagerRow | null> {
   const result = await client.query<WagerRow>(
-    `SELECT wager_id, user_id, wager_type, fixture_id, market_id, vfs_market_id, round_id, selection_key,
+    `SELECT wager_id, user_id, wager_type, fixture_id, market_id, vfs_market_id, round_id,
+            queued_after_round_id, selection_key,
             stake_units, promo_stake_units, withdrawable_stake_units, odds_x10000,
             auto_cashout_x10000, settled_multiplier_x10000, status, payout_units, request_hash
      FROM wagers WHERE user_id = $1 AND idempotency_key = $2`,
@@ -208,6 +210,7 @@ function wagerResponse(row: WagerRow): Record<string, string | null> {
     vfsMarketId: row.vfs_market_id ?? null,
     roundId: row.round_id,
     vfsRoundId: row.vfs_round_id ?? null,
+    queuedAfterRoundId: row.queued_after_round_id ?? null,
     selection: row.selection_key,
     odds: row.odds_x10000 ? formatUnits(row.odds_x10000) : null,
     autoCashout: row.auto_cashout_x10000 ? formatUnits(row.auto_cashout_x10000) : null,
@@ -1035,6 +1038,7 @@ export async function placeAviatorWager(
   pool: Pool,
   input: {
     userId: string;
+    roundId: string;
     stake: string;
     autoCashout?: string;
     idempotencyKey: string;
@@ -1046,7 +1050,12 @@ export async function placeAviatorWager(
   if (autoCashout !== null && (autoCashout < MONEY_SCALE || autoCashout > 1_000_000n)) {
     throw new DomainError('Auto cashout must be from 1.0000x to 100.0000x.', 400);
   }
-  const request = { type: 'AVIATOR', stake: input.stake, autoCashout: input.autoCashout ?? null };
+  const request = {
+    type: 'AVIATOR',
+    roundId: input.roundId,
+    stake: input.stake,
+    autoCashout: input.autoCashout ?? null
+  };
   const requestHash = hashRequest(request);
   const idempotencyKey = validateIdempotencyKey(input.idempotencyKey);
 
@@ -1057,13 +1066,19 @@ export async function placeAviatorWager(
     const roundResult = await client.query<AviatorRoundRow>(
       `SELECT round_id, status, server_seed, seed_reveal, crash_multiplier_x10000,
               current_multiplier_x10000, betting_closes_at, started_at
-       FROM aviator_rounds WHERE status = 'BETTING'
-       ORDER BY created_at DESC LIMIT 1 FOR UPDATE`
+       FROM aviator_rounds
+       WHERE round_id = $1 AND status IN ('BETTING', 'RUNNING')
+       FOR UPDATE`,
+      [input.roundId]
     );
     const round = roundResult.rows[0];
-    if (!round || round.betting_closes_at.getTime() <= Date.now()) {
+    if (!round) {
+      throw new DomainError('The selected flight is no longer active.', 409);
+    }
+    if (round.status === 'BETTING' && round.betting_closes_at.getTime() <= Date.now()) {
       throw new DomainError('Betting is closed for the current flight.', 409);
     }
+    const queued = round.status === 'RUNNING';
 
     const user = await lockUser(client, input.userId);
     const rechecked = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
@@ -1071,19 +1086,22 @@ export async function placeAviatorWager(
     const split = splitStake(stake, user);
     const wagerResult = await client.query<WagerRow>(
       `INSERT INTO wagers
-        (user_id, wager_type, round_id, stake_units, promo_stake_units,
-         withdrawable_stake_units, auto_cashout_x10000, idempotency_key, request_hash)
-       VALUES ($1, 'AVIATOR', $2, $3, $4, $5, $6, $7, $8)
+        (user_id, wager_type, round_id, queued_after_round_id, stake_units,
+         promo_stake_units, withdrawable_stake_units, auto_cashout_x10000,
+         status, idempotency_key, request_hash)
+       VALUES ($1, 'AVIATOR', $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING wager_id, user_id, wager_type, fixture_id, market_id, round_id, selection_key,
-                 stake_units, promo_stake_units, withdrawable_stake_units, odds_x10000,
+                 queued_after_round_id, stake_units, promo_stake_units, withdrawable_stake_units, odds_x10000,
                  auto_cashout_x10000, settled_multiplier_x10000, status, payout_units, request_hash`,
       [
         input.userId,
-        round.round_id,
+        queued ? null : round.round_id,
+        queued ? round.round_id : null,
         stake.toString(),
         split.promo.toString(),
         split.withdrawable.toString(),
         autoCashout?.toString() ?? null,
+        queued ? 'QUEUED' : 'OPEN',
         idempotencyKey,
         requestHash
       ]

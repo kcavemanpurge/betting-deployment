@@ -19,9 +19,7 @@
         <span class="server-clock"><small>SERVER TIME · UTC</small><strong id="server-clock">--:--:--</strong></span>
         <div class="balance-summary" aria-label="Account balances">
           <span><small>AVAILABLE</small><strong id="header-withdrawable">SIGN IN</strong></span>
-          <span id="header-promo-summary" class="promo-balance"><small id="header-promo-label">WELCOME GRANT</small><strong id="header-promo">$1,000.00</strong></span>
         </div>
-        <button class="button button-outline deposit-unavailable" type="button" disabled title="Deposits are not currently available">Deposit unavailable</button>
         <a class="button button-outline" href="#account" data-open-view="account">Withdraw</a>
         <button id="create-account" class="button button-primary" type="button">Sign up</button>
         <button id="sign-in" class="button button-outline" type="button">Login</button>
@@ -98,12 +96,6 @@
         <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="Tennis" disabled>Tennis <small>Not in feed</small></button>
         </div>
       </details>
-      <div id="nav-promo" class="nav-promo">
-        <span class="promo-spark">✦</span>
-        <strong>WELCOME BONUS</strong>
-        <b>$1,000</b>
-        <small>Promo play grant</small>
-      </div>
       <p class="nav-footnote">Wagers are settled by the live service. Local previews are clearly labeled.</p>
       </div>
       <section class="aviator-activity-panel" data-view-membership="aviator" aria-labelledby="aviator-activity-title">
@@ -130,10 +122,6 @@
             <h1 id="hub-title">One arena. Every way to play.</h1>
             <p class="subhead">Explore live sports, browse markets, or enter a simulated game. Choose a destination to continue.</p>
             <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
-          </div>
-          <div id="hub-grant" class="hub-grant">
-            <span class="promo-icon" aria-hidden="true">✦</span>
-            <div><small>WELCOME PLAY GRANT</small><strong>$1,000.00</strong><span>Credited after verified sign-in</span></div>
           </div>
         </div>
         <div class="hub-status-row" aria-label="Platform status">
@@ -332,35 +320,11 @@
       </section>
 
       <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
-        <nav class="virtual-subnav" aria-label="Virtual and arena games">
-          <button type="button" data-vfs-league="EPL">⚽ MSport Virtual EPL</button>
-          <button type="button" data-vfs-league="LALIGA">⚽ Virtual La Liga</button>
-          <button type="button" data-vfs-league="SERIEA">⚽ Virtual Serie A</button>
-          <button type="button" data-vfs-league="BUNDESLIGA">⚽ VF Bundesliga</button>
-          <button type="button" data-vfs-league="LIGUE1">⚽ Virtual Ligue 1</button>
-          <button type="button" disabled title="This game is not currently connected">🏆 Virtual World Cup</button>
-          <button type="button" disabled title="This game is not currently connected">🏆 Virtual Euro Cup</button>
-          <button type="button" disabled title="This game is not currently connected">🏀 Virtual NBA</button>
-          <button type="button" disabled title="This game is not currently connected">🐕 V-Dog Racing</button>
-          <button type="button" disabled title="This game is not currently connected">🐎 V-Horse Racing</button>
-          <button type="button" disabled title="This game is not currently connected">🎾 V-Live Tennis</button>
-          <a href="#aviator" data-open-view="aviator">Aviator</a>
-        </nav>
         <div class="panel-heading">
           <div><p class="eyebrow">VIRTUAL FOOTBALL · SERVER SIMULATION</p><h2 id="vfs-title">VFS Matchday</h2></div>
           <span id="vfs-count" class="status-chip">CONNECTING</span>
         </div>
         <div class="vfs-controls">
-          <label for="vfs-league">LEAGUE
-            <select id="vfs-league">
-              <option value="">All leagues</option>
-              <option value="EPL">Premier League</option>
-              <option value="LALIGA">La Liga</option>
-              <option value="SERIEA">Serie A</option>
-              <option value="BUNDESLIGA">Bundesliga</option>
-              <option value="LIGUE1">Ligue 1</option>
-            </select>
-          </label>
           <div class="vfs-display-controls" role="group" aria-label="Virtual match display mode">
             <button id="vfs-watch-mode" class="button button-primary" type="button" aria-pressed="true">Show Live Video</button>
             <button id="vfs-scores-mode" class="button button-outline" type="button" aria-pressed="false">Tables</button>
@@ -369,6 +333,7 @@
           </div>
         </div>
         <p id="vfs-message" class="vfs-message" role="status">Waiting for the server to schedule the next match.</p>
+        <button id="vfs-sign-in" class="button button-outline" type="button">Sign in to place virtual wagers</button>
         <p class="small-note">Every currently scheduled fixture is listed by its server matchday. Accumulator picks can span available fixtures; future matchdays appear when scheduled. Fast view changes visuals only.</p>
         <div id="practice-match" class="practice-match" aria-label="Virtual football match view" hidden>
           <div class="practice-heading">
@@ -511,7 +476,6 @@
       <div class="rail-heading">
         <div><p class="eyebrow">YOUR WAGERS</p><h2>Bet Slip</h2></div>
         <span id="slip-selection-count" class="slip-badge">0</span>
-        <button id="mobile-slip-toggle" class="mobile-slip-toggle" type="button" aria-expanded="false">Open</button>
       </div>
       <div class="slip-tabs" role="tablist" aria-label="Bet slip panels">
         <button id="slip-tab-betslip" class="slip-tab active" type="button" role="tab" aria-selected="true" aria-controls="single-slip">Betslip <span id="slip-tab-count">0</span></button>

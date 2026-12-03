@@ -16,6 +16,8 @@ import { createApiRouter } from './router.js';
 import { runVirtualFootballLoop } from './vfsRounds.js';
 import { runSolanaWithdrawalLoop } from './solanaWithdrawalWorker.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
+import { AdminPushService } from './adminPushService.js';
+import { AdminRealtime } from './adminRealtime.js';
 
 async function main(): Promise<void> {
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -41,6 +43,9 @@ async function main(): Promise<void> {
     maxPayload: 2048
   });
   const clients = new Set<WebSocket>();
+  const verifyToken = (token: string) => getAuth(firebaseApp).verifyIdToken(token);
+  const adminRealtime = new AdminRealtime(server, new Set(allowedOrigins), verifyToken);
+  const adminPush = new AdminPushService(pool);
 
   const csp = helmet.contentSecurityPolicy.getDefaultDirectives();
   csp['script-src'] = ["'self'", 'https://www.gstatic.com', 'https://apis.google.com'];
@@ -85,8 +90,17 @@ async function main(): Promise<void> {
   }
   app.use('/api', createApiRouter(
     pool,
-    (token) => getAuth(firebaseApp).verifyIdToken(token),
-    () => growthRate
+    verifyToken,
+    () => growthRate,
+    adminPush,
+    async (withdrawalId, createdAt) => {
+      adminRealtime.publish({
+        type: 'NEW_WITHDRAWAL_REQUEST',
+        withdrawalId,
+        createdAt
+      });
+      await adminPush.notifyWithdrawal(withdrawalId);
+    }
   ));
   const publicDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
   app.use(express.static(publicDirectory, { index: 'index.html', fallthrough: true }));
@@ -159,6 +173,7 @@ async function main(): Promise<void> {
   const close = (): void => {
     workerShutdown.abort();
     for (const client of clients) client.close(1001, 'Server shutting down.');
+    adminRealtime.close();
     webSocketServer.close();
     server.close(() => {
       void Promise.allSettled([
