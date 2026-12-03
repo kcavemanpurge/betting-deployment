@@ -119,7 +119,11 @@ test('the round worker opens every fixture in a timed matchday', async () => {
   assert.equal(VFS_MATCH_DURATION_MS, 600_000);
   assert.equal(VFS_ACTIVE_MATCHDAY_LIMIT, 3);
   assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_rounds')).length, 6);
-  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_markets')).length, 354);
+  const marketInserts = statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_markets'));
+  assert.equal(marketInserts.length, 6);
+  assert.ok(marketInserts.every(({ values }) =>
+    values?.slice(1).every((column) => Array.isArray(column) && column.length === 59)
+  ));
   const scheduledRounds = statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_rounds'));
   assert.deepEqual(
     [...new Set(scheduledRounds.map(({ values }) => values?.[1]))],

@@ -122,6 +122,32 @@ export function calculateVirtualFootballOdds(
   };
 }
 
+async function insertVirtualFootballMarkets(
+  client: PoolClient,
+  roundId: string,
+  homeRating: number,
+  awayRating: number
+): Promise<void> {
+  const markets = generateVirtualFootballMarkets(homeRating, awayRating);
+  await client.query(
+    `INSERT INTO vfs_markets
+      (round_id, market_key, selection_key, line_x10000, team_key, odds_x10000)
+     SELECT $1, market.market_key, market.selection_key, market.line_x10000,
+            market.team_key, market.odds_x10000
+     FROM UNNEST(
+       $2::TEXT[], $3::TEXT[], $4::BIGINT[], $5::TEXT[], $6::BIGINT[]
+     ) AS market(market_key, selection_key, line_x10000, team_key, odds_x10000)`,
+    [
+      roundId,
+      markets.map((market) => market.marketKey),
+      markets.map((market) => market.selectionKey),
+      markets.map((market) => market.lineX10000?.toString() ?? null),
+      markets.map((market) => market.teamKey),
+      markets.map((market) => market.oddsX10000.toString())
+    ]
+  );
+}
+
 async function updateLeagueTable(
   client: PoolClient,
   teamIds: { homeId: number; awayId: number },
@@ -269,21 +295,12 @@ export async function advanceVirtualFootballLeague(
         );
         const roundId = newRound.rows[0]?.round_id;
         if (!roundId) throw new Error('A virtual football matchday fixture was not created.');
-        for (const quote of generateVirtualFootballMarkets(home.sim_rating, away.sim_rating)) {
-          await client.query(
-            `INSERT INTO vfs_markets
-              (round_id, market_key, selection_key, line_x10000, team_key, odds_x10000)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-            [
-              roundId,
-              quote.marketKey,
-              quote.selectionKey,
-              quote.lineX10000,
-              quote.teamKey,
-              quote.oddsX10000.toString()
-            ]
-          );
-        }
+        await insertVirtualFootballMarkets(
+          client,
+          roundId,
+          home.sim_rating,
+          away.sim_rating
+        );
       }
       activeMatchdayIds.add(matchdayId);
     }
