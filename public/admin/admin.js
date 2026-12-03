@@ -23,6 +23,9 @@ const elements = {
   passwordReset: byId('password-reset'),
   dashboard: byId('dashboard'),
   dashboardMessage: byId('dashboard-message'),
+  metricKycCount: byId('metric-kyc-count'),
+  metricWithdrawalCount: byId('metric-withdrawal-count'),
+  metricWithdrawalTotal: byId('metric-withdrawal-total'),
   accountsTab: byId('accounts-tab'),
   withdrawalsTab: byId('withdrawals-tab'),
   accountsPanel: byId('accounts-panel'),
@@ -31,6 +34,10 @@ const elements = {
   accountsStatusCount: byId('accounts-status-count'),
   withdrawalsCount: byId('withdrawals-count'),
   accountQueue: byId('account-queue'),
+  accountSearch: byId('account-search'),
+  accountDocumentFilter: byId('account-document-filter'),
+  withdrawalSearch: byId('withdrawal-search'),
+  withdrawalKycFilter: byId('withdrawal-kyc-filter'),
   sessionState: byId('session-state'),
   adminEmail: byId('admin-email'),
   signOut: byId('sign-out'),
@@ -85,6 +92,31 @@ function formatMoney(value) {
   })}`;
 }
 
+function formatTotalMoney(values) {
+  const total = values.reduce((sum, value) => {
+    if (typeof value !== 'string' || !/^\d+(?:\.\d{1,4})?$/.test(value)) return sum;
+    const [whole, fraction = ''] = value.split('.');
+    return sum + BigInt(whole) * 10000n + BigInt(fraction.padEnd(4, '0'));
+  }, 0n);
+  return `$${(total / 10000n).toLocaleString('en-US')}.${String(total % 10000n).padStart(4, '0')}`;
+}
+
+function matchesSearch(values, query) {
+  const normalized = query.trim().toLocaleLowerCase();
+  return !normalized || values.some((value) =>
+    String(value ?? '').toLocaleLowerCase().includes(normalized)
+  );
+}
+
+function showEmptyState(container, title, description) {
+  const empty = createTextElement('div', 'empty-state', '');
+  empty.append(
+    createTextElement('strong', '', title),
+    createTextElement('span', '', description)
+  );
+  container.append(empty);
+}
+
 async function api(path, options = {}) {
   if (!currentUser) throw new Error('Sign in with an administrator account to continue.');
   const token = await currentUser.getIdToken();
@@ -120,18 +152,39 @@ function renderQueue(withdrawals) {
   elements.queue.replaceChildren();
   elements.queueCount.textContent = String(withdrawals.length);
   elements.withdrawalsCount.textContent = String(withdrawals.length);
-  if (!withdrawals.length) {
-    const empty = createTextElement('div', 'empty-state', '');
-    empty.append(
-      createTextElement('strong', '', 'No pending withdrawal requests'),
-      createTextElement('span', '', 'New requests will appear here and trigger an alert.')
+  elements.metricWithdrawalCount.textContent = String(withdrawals.length);
+  elements.metricWithdrawalTotal.textContent = formatTotalMoney(
+    withdrawals.map((withdrawal) => withdrawal.amount)
+  );
+  const search = elements.withdrawalSearch.value;
+  const kycFilter = elements.withdrawalKycFilter.value;
+  const visibleWithdrawals = withdrawals.filter((withdrawal) => {
+    const matchesText = matchesSearch([
+      withdrawal.displayName,
+      withdrawal.email,
+      withdrawal.userId,
+      withdrawal.withdrawalId,
+      withdrawal.destinationAddress
+    ], search);
+    const kycApproved = withdrawal.kycStatus === 'APPROVED';
+    const matchesKyc = kycFilter === 'all' ||
+      (kycFilter === 'approved' && kycApproved) ||
+      (kycFilter === 'needs-review' && !kycApproved);
+    return matchesText && matchesKyc;
+  });
+  if (!visibleWithdrawals.length) {
+    showEmptyState(
+      elements.queue,
+      withdrawals.length ? 'No requests match these filters' : 'No pending withdrawal requests',
+      withdrawals.length
+        ? 'Try another search or clear the KYC filter.'
+        : 'New requests will appear here and trigger an alert.'
     );
-    elements.queue.append(empty);
     return;
   }
 
-  for (const withdrawal of withdrawals) {
-    const row = createTextElement('article', 'withdrawal-row', '');
+  for (const withdrawal of visibleWithdrawals) {
+    const row = createTextElement('article', 'withdrawal-row payout-row', '');
     row.dataset.withdrawalId = withdrawal.withdrawalId;
     const person = createTextElement('div', 'withdrawal-person', '');
     const avatar = createTextElement(
@@ -148,18 +201,35 @@ function renderQueue(withdrawals) {
     person.append(avatar, identity);
 
     const summary = createTextElement('div', 'withdrawal-summary', '');
-    const amount = createTextElement('div', '', '');
+    const amount = createTextElement('div', 'withdrawal-amount', '');
     amount.append(
-      createTextElement('strong', '', formatMoney(withdrawal.amount)),
-      createTextElement('small', '', new Date(withdrawal.createdAt).toLocaleString())
+      createTextElement('strong', '', `${formatMoney(withdrawal.amount)} USDT`),
+      createTextElement('small', '', `Balance after request: ${formatMoney(withdrawal.remainingWithdrawableBalance)} USDT`)
     );
-    const review = createTextElement('button', 'button button-outline', 'Review');
+    const requestInfo = createTextElement('div', 'request-info', '');
+    const kycApproved = withdrawal.kycStatus === 'APPROVED';
+    const badge = createTextElement(
+      'span',
+      `status-badge ${kycApproved ? 'status-approved' : 'status-review'}`,
+      kycApproved ? 'KYC APPROVED' : `KYC ${withdrawal.kycStatus || 'UNKNOWN'}`
+    );
+    requestInfo.append(
+      badge,
+      createTextElement('small', '', `Submitted ${new Date(withdrawal.createdAt).toLocaleString()}`),
+      createTextElement('small', 'wallet-preview', `To ${shortenAddress(withdrawal.destinationAddress)}`)
+    );
+    const review = createTextElement('button', 'button button-outline', 'Review request');
     review.type = 'button';
     review.addEventListener('click', () => openReview(withdrawal));
-    summary.append(amount, review);
+    summary.append(amount, requestInfo, review);
     row.append(person, summary);
     elements.queue.append(row);
   }
+}
+
+function shortenAddress(value) {
+  if (typeof value !== 'string' || value.length < 15) return value || 'Wallet unavailable';
+  return `${value.slice(0, 7)}…${value.slice(-6)}`;
 }
 
 async function loadQueue() {
@@ -189,17 +259,31 @@ function renderKycQueue(submissions) {
   elements.accountQueue.replaceChildren();
   elements.accountsCount.textContent = String(submissions.length);
   elements.accountsStatusCount.textContent = String(submissions.length);
-  if (!submissions.length) {
-    const empty = createTextElement('div', 'empty-state', '');
-    empty.append(
-      createTextElement('strong', '', 'No identity submissions awaiting review'),
-      createTextElement('span', '', 'New account verification requests will appear here.')
+  elements.metricKycCount.textContent = String(submissions.length);
+  const search = elements.accountSearch.value;
+  const documentFilter = elements.accountDocumentFilter.value;
+  const visibleSubmissions = submissions.filter((submission) =>
+    matchesSearch([
+      submission.firstName,
+      submission.lastName,
+      submission.email,
+      submission.userId,
+      submission.submissionId
+    ], search) &&
+    (documentFilter === 'all' || submission.documentType === documentFilter)
+  );
+  if (!visibleSubmissions.length) {
+    showEmptyState(
+      elements.accountQueue,
+      submissions.length ? 'No submissions match these filters' : 'No identity submissions awaiting review',
+      submissions.length
+        ? 'Try a different search or document type.'
+        : 'New account verification requests will appear here.'
     );
-    elements.accountQueue.append(empty);
     return;
   }
 
-  for (const submission of submissions) {
+  for (const submission of visibleSubmissions) {
     const row = createTextElement('article', 'withdrawal-row kyc-row', '');
     row.dataset.submissionId = submission.submissionId;
     const details = createTextElement('div', 'kyc-details', '');
@@ -208,10 +292,12 @@ function renderKycQueue(submissions) {
     details.append(
       createTextElement('strong', '', holder),
       createTextElement('small', '', `${submission.email || 'No email'} · ${submission.userId}`),
-      createTextElement('small', '', `${submission.countryCode} · ${submission.documentType} · ${submission.documentMime}`),
-      createTextElement('small', '', `Submitted ${new Date(submission.submittedAt).toLocaleString()}`)
+      createTextElement('small', '', `Country ${submission.countryCode} · ${submission.documentMime}`),
+      createTextElement('small', '', `Submitted ${new Date(submission.submittedAt).toLocaleString()}`),
+      createTextElement('small', 'submission-reference', `Submission ${submission.submissionId}`)
     );
     const actions = createTextElement('div', 'kyc-actions', '');
+    actions.append(createTextElement('span', 'status-badge status-review', submission.documentType.replaceAll('_', ' ')));
     const review = createTextElement('button', 'button button-primary', 'Review identity');
     review.type = 'button';
     review.addEventListener('click', () => openKycReview(submission));
@@ -514,6 +600,10 @@ async function initializeAdminPanel(user) {
 elements.accountsTab.addEventListener('click', () => setActiveQueue('accounts'));
 elements.withdrawalsTab.addEventListener('click', () => setActiveQueue('withdrawals'));
 elements.refreshQueue.addEventListener('click', refreshQueues);
+elements.accountSearch.addEventListener('input', () => renderKycQueue(currentKycQueue));
+elements.accountDocumentFilter.addEventListener('change', () => renderKycQueue(currentKycQueue));
+elements.withdrawalSearch.addEventListener('input', () => renderQueue(currentQueue));
+elements.withdrawalKycFilter.addEventListener('change', () => renderQueue(currentQueue));
 elements.pushToggle.addEventListener('click', async () => {
   elements.pushToggle.disabled = true;
   try {

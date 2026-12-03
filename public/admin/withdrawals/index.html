@@ -47,15 +47,33 @@
     <section id="dashboard" class="dashboard" hidden aria-labelledby="dashboard-title">
       <div class="dashboard-heading">
         <div>
-          <p class="eyebrow">OPERATIONS · ACCOUNT &amp; PAYOUT REVIEW</p>
-          <h1 id="dashboard-title">Admin console</h1>
-          <p class="muted">Review identity submissions and withdrawal requests. Identity approval is KYC verification; it does not grant admin access.</p>
+          <p class="eyebrow">SOVEREIGN BETS · OPERATIONS</p>
+          <h1 id="dashboard-title">Review workspace</h1>
+          <p class="muted">Prioritize identity checks and payout requests. KYC approval verifies identity; it never grants admin access.</p>
         </div>
         <div class="dashboard-actions">
-          <button id="push-toggle" class="button button-outline" type="button">Enable device notifications</button>
-          <button id="refresh-queue" class="button button-primary" type="button">Refresh queue</button>
+          <button id="push-toggle" class="button button-outline" type="button">Enable alerts</button>
+          <button id="refresh-queue" class="button button-primary" type="button"><span aria-hidden="true">↻</span> Refresh queues</button>
         </div>
       </div>
+
+      <section class="overview-grid" aria-label="Review workload summary">
+        <article class="overview-card overview-identity">
+          <span class="overview-label">IDENTITY REVIEWS</span>
+          <strong id="metric-kyc-count">—</strong>
+          <small>Submissions waiting for a decision</small>
+        </article>
+        <article class="overview-card overview-payouts">
+          <span class="overview-label">WITHDRAWAL REQUESTS</span>
+          <strong id="metric-withdrawal-count">—</strong>
+          <small><span id="metric-withdrawal-total">—</span> USDT pending review</small>
+        </article>
+        <article class="overview-card overview-session">
+          <span class="overview-label">ADMIN ALERTS</span>
+          <strong id="realtime-state">Connecting…</strong>
+          <small>Authenticated live withdrawal notifications</small>
+        </article>
+      </section>
 
       <p id="dashboard-message" class="message" role="status" aria-live="polite"></p>
       <nav class="queue-tabs" role="tablist" aria-label="Admin review queues">
@@ -70,24 +88,63 @@
       </nav>
       <section id="accounts-panel" class="queue-panel" role="tabpanel" aria-labelledby="accounts-tab">
         <div class="queue-status">
-          <span><i class="live-dot"></i><strong id="accounts-status-count">0</strong> IDENTITY SUBMISSIONS</span>
-          <span>Review documents before approving verification.</span>
+          <div>
+            <p class="eyebrow">ACCOUNT VERIFICATION</p>
+            <h2>Identity review queue</h2>
+            <p class="muted">Check the submitted identity document before recording a decision.</p>
+          </div>
+          <span class="queue-total"><strong id="accounts-status-count">0</strong> WAITING</span>
+        </div>
+        <div class="queue-tools">
+          <label class="search-field">
+            <span class="sr-only">Search account reviews</span>
+            <span aria-hidden="true">⌕</span>
+            <input id="account-search" type="search" placeholder="Search name, email or user ID" autocomplete="off">
+          </label>
+          <label class="filter-field">
+            <span>Document</span>
+            <select id="account-document-filter">
+              <option value="all">All types</option>
+              <option value="PASSPORT">Passport</option>
+              <option value="NATIONAL_ID">National ID</option>
+              <option value="DRIVERS_LICENSE">Driver's license</option>
+            </select>
+          </label>
         </div>
         <div id="account-queue" class="withdrawal-queue" aria-live="polite">
           <div class="empty-state"><strong>Loading account reviews…</strong><span>Pending identity submissions appear here.</span></div>
         </div>
-        <p class="security-note">Identity documents are sensitive. Download only when needed; each document access is recorded for audit.</p>
+        <p class="security-note"><strong>Privacy:</strong> Download identity documents only when needed; every document access is recorded for audit.</p>
       </section>
       <section id="withdrawals-panel" class="queue-panel" role="tabpanel"
         aria-labelledby="withdrawals-tab" hidden>
         <div class="queue-status">
-          <span><i class="live-dot"></i><strong id="queue-count">0</strong> PENDING REVIEW</span>
-          <span id="realtime-state">Real-time alerts disconnected</span>
+          <div>
+            <p class="eyebrow">PAYOUT OPERATIONS</p>
+            <h2>Withdrawal queue</h2>
+            <p class="muted">Approval queues a transfer for the payout worker; it is not proof of on-chain payment.</p>
+          </div>
+          <span class="queue-total"><strong id="queue-count">0</strong> WAITING</span>
+        </div>
+        <div class="queue-tools">
+          <label class="search-field">
+            <span class="sr-only">Search withdrawal requests</span>
+            <span aria-hidden="true">⌕</span>
+            <input id="withdrawal-search" type="search" placeholder="Search user, email, wallet or request ID" autocomplete="off">
+          </label>
+          <label class="filter-field">
+            <span>KYC status</span>
+            <select id="withdrawal-kyc-filter">
+              <option value="all">All requests</option>
+              <option value="approved">KYC approved</option>
+              <option value="needs-review">KYC needs review</option>
+            </select>
+          </label>
         </div>
         <div id="withdrawal-queue" class="withdrawal-queue" aria-live="polite">
           <div class="empty-state"><strong>Loading requests…</strong><span>Pending requests appear here after the API responds.</span></div>
         </div>
-        <p class="security-note">Risk scoring is not available. Verify identity and destination details independently before taking action.</p>
+        <p class="security-note"><strong>Manual controls:</strong> Risk scoring is not available. Independently verify identity and destination details before acting.</p>
       </section>
     </section>
   </main>
