@@ -37,9 +37,10 @@ export interface SimulatedMatch {
 }
 
 export interface VirtualFootballMarketQuote {
-  marketKey: 'MATCH_RESULT' | 'DOUBLE_CHANCE' | 'TOTALS' | 'BOTH_TEAMS_SCORE' | 'TEAM_TOTALS';
+  marketKey: 'MATCH_RESULT' | 'DOUBLE_CHANCE' | 'TOTALS' | 'BOTH_TEAMS_SCORE' |
+    'TEAM_TOTALS' | 'NEXT_GOAL' | 'CORRECT_SCORE';
   selectionKey: 'HOME' | 'DRAW' | 'AWAY' | 'OVER' | 'UNDER' | 'YES' | 'NO' |
-    'HOME_DRAW' | 'HOME_AWAY' | 'DRAW_AWAY';
+    'HOME_DRAW' | 'HOME_AWAY' | 'DRAW_AWAY' | 'NONE' | 'OTHER' | `${number}_${number}`;
   lineX10000: number | null;
   teamKey: 'HOME' | 'AWAY' | null;
   oddsX10000: bigint;
@@ -144,7 +145,30 @@ export function generateVirtualFootballMarkets(
       );
     }
   }
-  if (markets.length !== 30) throw new Error('The virtual football market catalog must contain 30 selections.');
+
+  const totalExpectedGoals = expected.home + expected.away;
+  const noGoalProbability = Math.exp(-totalExpectedGoals);
+  const goalProbability = 1 - noGoalProbability;
+  markets.push(
+    market('NEXT_GOAL', 'HOME', goalProbability * expected.home / totalExpectedGoals),
+    market('NEXT_GOAL', 'AWAY', goalProbability * expected.away / totalExpectedGoals),
+    market('NEXT_GOAL', 'NONE', noGoalProbability)
+  );
+  for (let home = 0; home <= 4; home += 1) {
+    for (let away = 0; away <= 4; away += 1) {
+      markets.push(market(
+        'CORRECT_SCORE',
+        `${home}_${away}`,
+        probability((score) => score.home === home && score.away === away)
+      ));
+    }
+  }
+  markets.push(market(
+    'CORRECT_SCORE',
+    'OTHER',
+    probability((score) => score.home > 4 || score.away > 4)
+  ));
+  if (markets.length !== 59) throw new Error('The virtual football market catalog must contain 59 selections.');
   return markets;
 }
 
@@ -167,14 +191,26 @@ export function simulateScore(
   homeRating: number,
   awayRating: number,
   random: () => number = () => randomInt(0, 2 ** 32) / (2 ** 32)
-): { homeGoals: number; awayGoals: number } {
+): { homeGoals: number; awayGoals: number; firstGoalSelection: 'HOME' | 'AWAY' | 'NONE' } {
   if (!Number.isSafeInteger(homeRating) || !Number.isSafeInteger(awayRating)) {
     throw new Error('Team simulation ratings must be integers.');
   }
   const expected = expectedGoals(homeRating, awayRating);
+  const homeGoals = poisson(expected.home, random);
+  const awayGoals = poisson(expected.away, random);
+  const firstGoal = (count: number): number =>
+    count ? Math.min(...Array.from({ length: count }, () =>
+      Math.max(0, Math.min(0.999999999, random()))
+    )) : Number.POSITIVE_INFINITY;
+  const homeFirstGoal = firstGoal(homeGoals);
+  const awayFirstGoal = firstGoal(awayGoals);
   return {
-    homeGoals: poisson(expected.home, random),
-    awayGoals: poisson(expected.away, random)
+    homeGoals,
+    awayGoals,
+    firstGoalSelection: homeFirstGoal === Number.POSITIVE_INFINITY &&
+      awayFirstGoal === Number.POSITIVE_INFINITY
+      ? 'NONE'
+      : homeFirstGoal <= awayFirstGoal ? 'HOME' : 'AWAY'
   };
 }
 

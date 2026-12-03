@@ -10,6 +10,7 @@ import {
 
 export const VFS_BETTING_WINDOW_MS = 60_000;
 export const VFS_MATCH_DURATION_MS = 10 * 60_000;
+export const VFS_ACTIVE_MATCHDAY_LIMIT = 3;
 const VFS_POLL_INTERVAL_MS = 1_000;
 
 export interface VirtualFootballTeam {
@@ -25,6 +26,7 @@ interface PlayedPairRow extends QueryResultRow {
 
 interface ActiveRoundRow extends QueryResultRow {
   round_id: string;
+  matchday_id: string;
   status: 'BETTING' | 'RUNNING';
   home_team_id: number;
   away_team_id: number;
@@ -190,7 +192,7 @@ export async function advanceVirtualFootballLeague(
       [leagueCode]
     );
     const activeResult = await client.query<ActiveRoundRow>(
-      `SELECT round_id, status, home_team_id, away_team_id, home_rating, away_rating,
+      `SELECT round_id, matchday_id, status, home_team_id, away_team_id, home_rating, away_rating,
               started_at,
               betting_closes_at <= NOW() AS betting_closed,
               settles_at <= NOW() AS match_complete
@@ -201,8 +203,16 @@ export async function advanceVirtualFootballLeague(
       [leagueCode]
     );
     const activeRounds = activeResult.rows;
+    const activeMatchdayIds = new Set(activeRounds.map((round) => round.matchday_id));
+    const nextNumberResult = await client.query<{ next_matchday_number: number }>(
+      `SELECT COALESCE(MAX(matchday_number), 0) + 1 AS next_matchday_number
+       FROM vfs_rounds WHERE league_code = $1`,
+      [leagueCode]
+    );
+    let nextMatchdayNumber = Number(nextNumberResult.rows[0]?.next_matchday_number ?? 1);
+    const leagueOffset = virtualFootballLeagues.indexOf(leagueCode);
 
-    if (!activeRounds.length) {
+    while (activeMatchdayIds.size < VFS_ACTIVE_MATCHDAY_LIMIT) {
       const teamsResult = await client.query<VirtualFootballTeam & QueryResultRow>(
         `SELECT id, team_name, sim_rating
          FROM football_teams_2627
@@ -227,22 +237,23 @@ export async function advanceVirtualFootballLeague(
         : playedResult.rows;
       const fixtures = generateVirtualFootballFixtureSlate(teams, previousSeasonPairs, random);
       const matchdayId = randomUUID();
-      const leagueOffset = virtualFootballLeagues.indexOf(leagueCode);
+      const matchdayNumber = nextMatchdayNumber++;
       const scheduledStart = new Date(
-        Date.now() + VFS_BETTING_WINDOW_MS + leagueOffset * 60_000
+        Date.now() + VFS_BETTING_WINDOW_MS + (leagueOffset + activeMatchdayIds.size) * 60_000
       );
 
       for (const { home, away } of fixtures) {
         const odds = calculateVirtualFootballOdds(home.sim_rating, away.sim_rating);
         const newRound = await client.query<{ round_id: string }>(
           `INSERT INTO vfs_rounds
-            (matchday_id, league_code, home_team_id, away_team_id, home_team, away_team,
+            (matchday_id, matchday_number, league_code, home_team_id, away_team_id, home_team, away_team,
              home_rating, away_rating, home_odds_x10000, draw_odds_x10000,
              away_odds_x10000, status, betting_closes_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'BETTING', $12)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'BETTING', $13)
            RETURNING round_id`,
           [
             matchdayId,
+            matchdayNumber,
             leagueCode,
             home.id,
             away.id,
@@ -274,8 +285,7 @@ export async function advanceVirtualFootballLeague(
           );
         }
       }
-      await client.query('COMMIT');
-      return;
+      activeMatchdayIds.add(matchdayId);
     }
 
     for (const activeRound of activeRounds) {
@@ -298,9 +308,15 @@ export async function advanceVirtualFootballLeague(
         await client.query(
           `UPDATE vfs_rounds
            SET status = 'SETTLED', home_goals = $2, away_goals = $3,
-               result_selection = $4, settled_at = NOW()
+               result_selection = $4, first_goal_selection = $5, settled_at = NOW()
            WHERE round_id = $1`,
-          [activeRound.round_id, score.homeGoals, score.awayGoals, result]
+          [
+            activeRound.round_id,
+            score.homeGoals,
+            score.awayGoals,
+            result,
+            score.firstGoalSelection
+          ]
         );
         await updateLeagueTable(
           client,
@@ -317,7 +333,8 @@ export async function advanceVirtualFootballLeague(
           client,
           activeRound.round_id,
           score.homeGoals,
-          score.awayGoals
+          score.awayGoals,
+          score.firstGoalSelection
         );
       }
     }

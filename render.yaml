@@ -19,6 +19,14 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         sync: false
+      - key: SOLANA_RPC_URL
+        sync: false
+      - key: SOLANA_FEE_PAYER_SECRET_KEY
+        sync: false
+      - key: SOLANA_FEE_PAYER_PUBLIC_KEY
+        sync: false
+      - key: SOLANA_USDT_MINT
+        value: Es9vMFrzaCERmJfrF4H2FYD4KConKY11MccE8BenwNYB
       - key: AVIATOR_GROWTH_RATE
         value: "0.06"
       - key: AVIATOR_BETTING_WINDOW_MS

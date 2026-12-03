@@ -1,0 +1,11 @@
+{
+    "accessibility.signalOptions.debouncePositionChanges": true,
+    "chat.tools.terminal.ignoreDefaultAutoApproveRules": true,
+    "chat.tools.terminal.blockDetectedFileWrites": "all",
+    "chat.tools.terminal.outputCompaction": true,
+    "extensions.experimental.deferredStartupFinishedActivation": true,
+    "extensions.ignoreRecommendations": true,
+    "extensions.supportNodeGlobalNavigator": true,
+    "terminal.integrated.accessibleViewFocusOnCommandExecution": true,
+    "terminal.integrated.accessibleViewPreserveCursorPosition": true
+}

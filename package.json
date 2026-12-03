@@ -10,13 +10,15 @@
     "dev": "tsx watch server/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "tsx --test server/settlement.test.ts server/solanaServices.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts",
+    "test": "tsx --test server/settlement.test.ts server/solanaServices.test.ts server/solanaWithdrawalWorker.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts server/authIdentity.test.ts",
     "check": "npm run build && node --check public/app.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
     "migrate": "tsx server/migrate.ts",
     "config:public": "node scripts/configure-public.mjs",
     "deploy:hosting": "npm run config:public && firebase deploy --only hosting --project gen-lang-client-0423539302"
   },
   "dependencies": {
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -24,6 +26,7 @@
     "firebase-admin": "^14.5.1",
     "helmet": "^8.1.0",
     "pg": "^8.13.1",
+    "web-push": "^4.0.0",
     "ws": "^8.18.0",
     "zod": "^4.6.7"
   },

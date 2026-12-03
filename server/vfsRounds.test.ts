@@ -5,9 +5,11 @@ import {
   calculateVirtualFootballOdds,
   advanceVirtualFootballLeague,
   generateVirtualFootballFixtureSlate,
+  VFS_ACTIVE_MATCHDAY_LIMIT,
   VFS_BETTING_WINDOW_MS,
   VFS_MATCH_DURATION_MS
 } from './vfsRounds.js';
+import { generateVirtualFootballMarkets } from './virtualFootball.js';
 import {
   DomainError,
   placeVirtualFootballAccumulator,
@@ -40,6 +42,22 @@ test('virtual football odds are rating-informed and remain above even money', ()
   assert.ok(balanced.home >= 10_000n);
   assert.ok(balanced.draw >= 10_000n);
   assert.ok(strongerHome.home < strongerHome.away);
+});
+
+test('virtual football catalog includes first-goal and correct-score outcomes', () => {
+  const markets = generateVirtualFootballMarkets(75, 75);
+
+  assert.equal(markets.length, 59);
+  assert.deepEqual(
+    markets.filter((market) => market.marketKey === 'NEXT_GOAL').map((market) => market.selectionKey),
+    ['HOME', 'AWAY', 'NONE']
+  );
+  assert.ok(markets.some((market) =>
+    market.marketKey === 'CORRECT_SCORE' && market.selectionKey === '1_0'
+  ));
+  assert.ok(markets.some((market) =>
+    market.marketKey === 'CORRECT_SCORE' && market.selectionKey === 'OTHER'
+  ));
 });
 
 test('a VFS matchday schedules every team once without replaying earlier fixtures', () => {
@@ -93,13 +111,21 @@ test('the round worker opens every fixture in a timed matchday', async () => {
 
   const insert = statements.find(({ sql }) => sql.includes('INSERT INTO vfs_rounds'));
   assert.ok(insert);
-  assert.equal(insert.values?.[1], 'EPL');
+  assert.equal(insert.values?.[1], 1);
+  assert.equal(insert.values?.[2], 'EPL');
   assert.ok(insert.values?.[0]);
-  assert.ok(insert.values?.[11] instanceof Date);
+  assert.ok(insert.values?.[12] instanceof Date);
   assert.equal(VFS_BETTING_WINDOW_MS, 60_000);
   assert.equal(VFS_MATCH_DURATION_MS, 600_000);
-  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_rounds')).length, 2);
-  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_markets')).length, 60);
+  assert.equal(VFS_ACTIVE_MATCHDAY_LIMIT, 3);
+  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_rounds')).length, 6);
+  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_markets')).length, 354);
+  const scheduledRounds = statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_rounds'));
+  assert.deepEqual(
+    [...new Set(scheduledRounds.map(({ values }) => values?.[1]))],
+    [1, 2, 3]
+  );
+  assert.equal(new Set(scheduledRounds.map(({ values }) => values?.[0])).size, 3);
   assert.ok(statements.some(({ sql }) => sql === 'COMMIT'));
   assert.equal(statements.some(({ sql }) => sql.includes('UPDATE users')), false);
 });
@@ -129,9 +155,9 @@ test('the five league matchdays are scheduled one minute apart', async () => {
 
   const startsByLeague = new Map<string, number>();
   for (const statement of statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_rounds'))) {
-    const league = statement.values?.[1];
+    const league = statement.values?.[2];
     if (typeof league === 'string' && !startsByLeague.has(league)) {
-      const start = statement.values?.[11];
+      const start = statement.values?.[12];
       assert.ok(start instanceof Date);
       startsByLeague.set(league, start.getTime());
     }
@@ -440,10 +466,11 @@ test('the server settles VFS scores and winning balances in one database transac
     team_key: null
   };
   const { pool, statements } = fakePool(async (sql) => {
-    if (sql.includes('FROM vfs_rounds')) {
+    if (sql.includes('SELECT round_id, matchday_id')) {
       return {
         rows: [{
           round_id: 'round-1',
+          matchday_id: 'matchday-1',
           status: 'RUNNING',
           home_team_id: 1,
           away_team_id: 2,
@@ -455,10 +482,69 @@ test('the server settles VFS scores and winning balances in one database transac
         rowCount: 1
       };
     }
+    if (sql.includes('SELECT COALESCE(MAX(matchday_number)')) {
+      return { rows: [{ next_matchday_number: 2 }], rowCount: 1 };
+    }
+    if (sql.includes('SELECT home_team_id, away_team_id')) {
+      return { rows: [], rowCount: 0 };
+    }
+    if (sql.includes('FROM football_teams_2627')) {
+      return {
+        rows: [
+          { id: 1, team_name: 'Home FC', sim_rating: 75 },
+          { id: 2, team_name: 'Away FC', sim_rating: 75 }
+        ],
+        rowCount: 2
+      };
+    }
+    if (sql.includes('INSERT INTO vfs_rounds')) {
+      return { rows: [{ round_id: 'round-new' }], rowCount: 1 };
+    }
     if (sql.includes('FROM wagers') && sql.includes('vfs_round_id')) {
       return { rows: [wager], rowCount: 1 };
     }
     return { rows: [], rowCount: 1 };
+  });
+
+  test('VFS first-goal and correct-score wagers use the persisted simulation outcomes', async () => {
+    const wagers = ['NEXT_GOAL', 'CORRECT_SCORE'].map((marketKey, index) => ({
+      wager_id: `wager-${index}`,
+      user_id: 'user-1',
+      wager_type: 'VFS',
+      fixture_id: null,
+      market_id: null,
+      round_id: null,
+      vfs_round_id: 'round-1',
+      vfs_market_id: `market-${index}`,
+      selection_key: marketKey === 'NEXT_GOAL' ? 'HOME' : '2_1',
+      stake_units: '10000',
+      promo_stake_units: '0',
+      withdrawable_stake_units: '10000',
+      odds_x10000: '20000',
+      auto_cashout_x10000: null,
+      status: 'OPEN',
+      payout_units: '0',
+      request_hash: 'hash',
+      market_key: marketKey,
+      line_x10000: null,
+      team_key: null
+    }));
+    const { pool, statements } = fakePool(async (sql) => {
+      if (sql.includes('FROM wagers w') && sql.includes('vfs_round_id')) {
+        return { rows: wagers, rowCount: wagers.length };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const client = await pool.connect();
+
+    const settled = await settleVirtualFootballWagers(client, 'round-1', 2, 1, 'HOME');
+    const wagerUpdates = statements.filter(({ sql }) =>
+      sql.includes('UPDATE wagers SET status = $2, payout_units = $3')
+    );
+
+    assert.equal(settled, 2);
+    assert.deepEqual(wagerUpdates.map(({ values }) => values?.[1]), ['WON', 'WON']);
+    client.release();
   });
 
   await advanceVirtualFootballLeague(pool, 'EPL', () => 0.5);
@@ -466,7 +552,7 @@ test('the server settles VFS scores and winning balances in one database transac
   const resultUpdate = statements.find(({ sql }) =>
     sql.includes("SET status = 'SETTLED', home_goals")
   );
-  assert.deepEqual(resultUpdate?.values, ['round-1', 2, 1, 'HOME']);
+  assert.deepEqual(resultUpdate?.values, ['round-1', 2, 1, 'HOME', 'HOME']);
   const winLedger = statements.find(({ sql, values }) =>
     sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'VFS_WIN'
   );

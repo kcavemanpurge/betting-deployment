@@ -10,12 +10,14 @@ import {
 } from './settlement.js';
 import { validateSolanaPublicKey } from './services/solanaRpc.js';
 
-export const OFFICIAL_SOLANA_USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+export const OFFICIAL_SOLANA_USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KConKY11MccE8BenwNYB';
 export const MINIMUM_WITHDRAWAL_UNITS = 1_000_000n;
 const MAX_BIGINT = 9_223_372_036_854_775_807n;
 export type WithdrawalStatus =
   | 'PENDING_ADMIN_REVIEW'
   | 'APPROVED_PENDING_DISPATCH'
+  | 'SIGNED'
+  | 'BROADCAST'
   | 'DISPATCHED'
   | 'CONFIRMED'
   | 'FAILED'
@@ -27,6 +29,7 @@ interface WithdrawalRow extends QueryResultRow {
   destination_address: string;
   token_mint: string;
   status: WithdrawalStatus;
+  dispatch_signature: string | null;
   request_hash: string;
   dispatch_nonce: string;
   created_at: Date;
@@ -51,6 +54,7 @@ export interface WithdrawalResponse {
   tokenMint: string;
   status: WithdrawalStatus;
   dispatchNonce: string;
+  dispatchSignature: string | null;
   createdAt: string;
   created: boolean;
 }
@@ -86,6 +90,7 @@ function response(row: WithdrawalRow, created: boolean): WithdrawalResponse {
     tokenMint: row.token_mint,
     status: row.status,
     dispatchNonce: row.dispatch_nonce,
+    dispatchSignature: row.dispatch_signature,
     createdAt: row.created_at.toISOString(),
     created
   };
@@ -99,7 +104,7 @@ async function findExisting(
 ): Promise<WithdrawalRow | null> {
   const result = await client.query<WithdrawalRow>(
     `SELECT withdrawal_id, amount_units, destination_address, token_mint,
-            status, request_hash, dispatch_nonce, created_at
+            status, request_hash, dispatch_nonce, dispatch_signature, created_at
      FROM withdrawal_requests WHERE user_id = $1 AND idempotency_key = $2`,
     [userId, idempotencyKey]
   );
@@ -183,7 +188,7 @@ export async function requestWithdrawal(pool: Pool, input: WithdrawalInput): Pro
        VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (user_id, idempotency_key) DO NOTHING
        RETURNING withdrawal_id, amount_units, destination_address, token_mint,
-                 status, request_hash, dispatch_nonce, created_at`,
+                 status, request_hash, dispatch_nonce, dispatch_signature, created_at`,
       [
         input.identity.uid,
         amount.toString(),
@@ -216,4 +221,43 @@ export async function requestWithdrawal(pool: Pool, input: WithdrawalInput): Pro
     );
     return response(withdrawal, true);
   });
+}
+
+export async function approveWithdrawalRequest(
+  pool: Pool,
+  withdrawalId: string,
+  adminUid: string
+): Promise<{ withdrawalId: string; status: 'APPROVED_PENDING_DISPATCH' }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query<{ withdrawal_id: string }>(
+      `UPDATE withdrawal_requests
+       SET status = 'APPROVED_PENDING_DISPATCH',
+           approved_by = $2,
+           approved_at = NOW(),
+           dispatch_error = NULL
+       WHERE withdrawal_id = $1 AND status = 'PENDING_ADMIN_REVIEW'
+       RETURNING withdrawal_id`,
+      [withdrawalId, adminUid]
+    );
+    if (!result.rows[0]) {
+      const existing = await client.query<{ status: string }>(
+        'SELECT status FROM withdrawal_requests WHERE withdrawal_id = $1 FOR UPDATE',
+        [withdrawalId]
+      );
+      if (!existing.rows[0]) throw new DomainError('Withdrawal request not found.', 404);
+      throw new DomainError(
+        `Withdrawal request cannot be approved from status ${existing.rows[0].status}.`,
+        409
+      );
+    }
+    await client.query('COMMIT');
+    return { withdrawalId, status: 'APPROVED_PENDING_DISPATCH' };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }

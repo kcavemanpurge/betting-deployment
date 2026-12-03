@@ -4,7 +4,7 @@ This guide is for AI agents maintaining, extending, or operating the Sovereign B
 
 ## System Overview
 
-The system is a sovereign, provably fair betting simulation and atomic settlement engine designed for Netlify Edge hosting, Netlify Functions (100% serverless), and Netlify Database (PostgreSQL).
+The supported wagering API runs on Render with PostgreSQL; Netlify Functions remain legacy integrations and must not be used for payout dispatch.
 
 ## Key Files & Responsibilities
 
@@ -16,9 +16,10 @@ The system is a sovereign, provably fair betting simulation and atomic settlemen
 - **`src/utils/audio.js`**: Synthesizes sound using the browser's native `AudioContext`, including countdown ticks (`playCountdownTick`), takeoff whoosh (`playLaunchWhoosh`), climb frequency shifts, cashout chords, and collapse noise bursts.
 - **`src/App.jsx`**: Main cockpit interface featuring simulation controls, operator identity switcher (including Ella), in-app serverless terminal, Top 5 Football 26/27 simulator, Live Sports Odds portal, balance management, live immutable ledger table, and environment map monitors.
 - **`server/services/unifiedSettlementService.ts`**: Unified cross-chain settlement engine supporting HOT_WALLET, SOLANA, and SMART_CHAIN rails with transactional logging to `financial_ledger` and `user_balances`.
+- **`server/solanaWithdrawalWorker.ts`**: Processes only admin-approved withdrawals, persists and broadcasts signed SPL USDT transfers, and records on-chain confirmation.
 - **`netlify/functions/live-odds.ts`**: Serverless function querying The-Odds-API for real-time sports odds across UK, EU, and US bookmakers with configured odds wallet routing.
 - **`netlify/functions/settle.js`**: Serverless function serving both `POST` (atomic bet settlement) and `GET` (retrieving the recent settlement ledger). Uses `@netlify/database` connection pool with Neon serverless fallback.
-- **`netlify/functions/withdraw.js`**: Serverless function executing automated card rail withdrawals with enforced $100 minimum floor and immutable transaction receipts.
+- **`netlify/functions/withdraw.js`**: Deprecated legacy route; the Render API and Solana withdrawal worker are the supported payout path.
 - **`netlify/functions/round.js`**: Serverless HMAC-SHA256 provably fair round generator that deterministically calculates crash multipliers and verifies auto-win conditions.
 - **`netlify/functions/system.js`**: Serverless node diagnostics and command execution endpoint backing the in-app cockpit terminal.
 - **`db/schema.ts`**: Canonical Drizzle ORM schema defining `bet_settlements`, `financial_ledger`, `user_balances`, `football_leagues_2627`, `football_teams_2627`, and `football_sim_matches_2627`.
@@ -40,5 +41,5 @@ The system is a sovereign, provably fair betting simulation and atomic settlemen
 4. **Calm-Down Pre-Flight Countdown Engine**:
    Before flight takeoff and after round completion, a configurable (5s or 3s) calm-down countdown provides a dedicated window where betting is unlocked for operators (including Ella) to arm and adjust stakes before the flight project takes off.
 
-5. **100% Serverless Architecture**:
-   All betting, settlement, round generation, live odds telemetry, and card rail withdrawals run via Netlify Functions. External terminal shells such as Termux and manual client-side settlement interventions are eliminated.
+5. **Withdrawal Dispatch**:
+   Requests remain in `PENDING_ADMIN_REVIEW` until an authenticated admin approves them. Only the Solana worker may sign and broadcast a payout, and a request is `CONFIRMED` only after on-chain confirmation. Legacy Netlify handlers must never generate or accept mock transaction references.

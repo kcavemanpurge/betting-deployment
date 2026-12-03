@@ -219,6 +219,8 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
         CHECK (status IN (
             'PENDING_ADMIN_REVIEW',
             'APPROVED_PENDING_DISPATCH',
+            'SIGNED',
+            'BROADCAST',
             'DISPATCHED',
             'CONFIRMED',
             'FAILED',
@@ -229,9 +231,19 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     dispatch_nonce UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
     dispatch_signature TEXT,
     dispatch_error TEXT,
+    approved_by TEXT,
+    approved_at TIMESTAMPTZ,
+    dispatch_transaction TEXT,
+    dispatch_blockhash TEXT,
+    dispatch_last_valid_block_height BIGINT,
+    broadcast_at TIMESTAMPTZ,
+    confirmed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (user_id, idempotency_key)
 );
 CREATE INDEX IF NOT EXISTS withdrawal_requests_pending
     ON withdrawal_requests (created_at)
     WHERE status = 'PENDING_ADMIN_REVIEW';
+CREATE INDEX IF NOT EXISTS withdrawal_requests_dispatch_queue
+    ON withdrawal_requests (created_at)
+    WHERE status IN ('APPROVED_PENDING_DISPATCH', 'SIGNED', 'BROADCAST');

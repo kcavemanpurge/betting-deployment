@@ -706,7 +706,8 @@ function resolveMarketOutcome(
   lineX10000: bigint | null,
   teamKey: string | null,
   homeGoals: number,
-  awayGoals: number
+  awayGoals: number,
+  firstGoalSelection: 'HOME' | 'AWAY' | 'NONE' | null = null
 ): 'WON' | 'LOST' | 'PUSHED' {
   const result = homeGoals > awayGoals ? 'HOME' : homeGoals < awayGoals ? 'AWAY' : 'DRAW';
   let selected = false;
@@ -722,6 +723,14 @@ function resolveMarketOutcome(
     selected = selectionKey === result;
   } else if (marketKey === 'BOTH_TEAMS_SCORE') {
     selected = (homeGoals > 0 && awayGoals > 0) === (selectionKey === 'YES');
+  } else if (marketKey === 'NEXT_GOAL') {
+    if (!firstGoalSelection) throw new Error('Next-goal market is missing its settled first-goal result.');
+    selected = selectionKey === firstGoalSelection;
+  } else if (marketKey === 'CORRECT_SCORE') {
+    const actualScore = homeGoals > 4 || awayGoals > 4
+      ? 'OTHER'
+      : `${homeGoals}_${awayGoals}`;
+    selected = selectionKey === actualScore;
   } else if (marketKey === 'TOTALS' || marketKey === 'TEAM_TOTALS') {
     if (lineX10000 === null) throw new Error(`${marketKey} market is missing its line.`);
     const goals = marketKey === 'TEAM_TOTALS'
@@ -846,7 +855,8 @@ export async function settleVirtualFootballWagers(
   client: PoolClient,
   roundId: string,
   homeGoals: number,
-  awayGoals: number
+  awayGoals: number,
+  firstGoalSelection: 'HOME' | 'AWAY' | 'NONE' = 'NONE'
 ): Promise<number> {
   const wagersResult = await client.query<WagerRow & {
     market_key: string;
@@ -874,7 +884,8 @@ export async function settleVirtualFootballWagers(
       wager.line_x10000 === null ? null : BigInt(wager.line_x10000),
       wager.team_key,
       homeGoals,
-      awayGoals
+      awayGoals,
+      firstGoalSelection
     );
     let promoCredit = 0n;
     let withdrawableCredit = 0n;
@@ -945,7 +956,8 @@ export async function settleVirtualFootballWagers(
       leg.line_x10000 === null ? null : BigInt(leg.line_x10000),
       leg.team_key,
       homeGoals,
-      awayGoals
+      awayGoals,
+      firstGoalSelection
     );
     await client.query(
       `UPDATE vfs_accumulator_legs SET status = $2, settled_at = NOW()

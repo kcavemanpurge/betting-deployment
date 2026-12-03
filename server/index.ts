@@ -14,6 +14,7 @@ import { runAviatorLoop } from './aviatorWorker.js';
 import { runFootballFeedLoop } from './footballFeedWorker.js';
 import { createApiRouter } from './router.js';
 import { runVirtualFootballLoop } from './vfsRounds.js';
+import { runSolanaWithdrawalLoop } from './solanaWithdrawalWorker.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 
 async function main(): Promise<void> {
@@ -130,6 +131,7 @@ async function main(): Promise<void> {
   const worker = runAviatorLoop(pool, publish, workerShutdown.signal);
   const footballFeedWorker = runFootballFeedLoop(pool, workerShutdown.signal);
   const virtualFootballWorker = runVirtualFootballLoop(pool, workerShutdown.signal);
+  const solanaWithdrawalWorker = runSolanaWithdrawalLoop(pool, workerShutdown.signal);
   void worker.catch((error: unknown) => {
     console.error('[AVIATOR] Worker stopped unexpectedly.', error);
     process.exitCode = 1;
@@ -145,13 +147,26 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     server.close();
   });
+  void solanaWithdrawalWorker.catch((error: unknown) => {
+    console.error(
+      '[WITHDRAWAL] Solana dispatcher stopped unexpectedly.',
+      error instanceof Error ? error.name : 'UnknownError'
+    );
+    process.exitCode = 1;
+    server.close();
+  });
 
   const close = (): void => {
     workerShutdown.abort();
     for (const client of clients) client.close(1001, 'Server shutting down.');
     webSocketServer.close();
     server.close(() => {
-      void Promise.allSettled([worker, footballFeedWorker, virtualFootballWorker]).then(() => pool.end());
+      void Promise.allSettled([
+        worker,
+        footballFeedWorker,
+        virtualFootballWorker,
+        solanaWithdrawalWorker
+      ]).then(() => pool.end());
     });
   };
   process.once('SIGINT', close);

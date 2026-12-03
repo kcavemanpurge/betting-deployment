@@ -1,6 +1,7 @@
 import { Router, type ErrorRequestHandler, type Request, type RequestHandler } from 'express';
 import express from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
+import { isSupportedVerifiedIdentity } from './authIdentity.js';
 import type { Pool } from 'pg';
 import { z, ZodError } from 'zod';
 import {
@@ -17,7 +18,7 @@ import {
   settleFootballFixture,
   validateIdempotencyKey
 } from './settlement.js';
-import { requestWithdrawal } from './withdrawals.js';
+import { approveWithdrawalRequest, requestWithdrawal } from './withdrawals.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 import { supportedLeagues } from './footballFeedWorker.js';
 import {
@@ -104,6 +105,16 @@ function marketSelectionLabel(
     return `${teamName} ${handicap}`.trim();
   }
   if (marketKey === 'BOTH_TEAMS_SCORE') return `Both teams score · ${selectionKey}`;
+  if (marketKey === 'NEXT_GOAL') {
+    return ({
+      HOME: `${homeTeam} score first`,
+      AWAY: `${awayTeam} score first`,
+      NONE: 'No goal'
+    } as Record<string, string>)[selectionKey] ?? selectionKey;
+  }
+  if (marketKey === 'CORRECT_SCORE') {
+    return selectionKey === 'OTHER' ? 'Any other score' : selectionKey.replace('_', ' — ');
+  }
   if (marketKey === 'DOUBLE_CHANCE') {
     return ({
       HOME_DRAW: `${homeTeam} or Draw`,
@@ -136,9 +147,13 @@ function authenticate(verifyToken: TokenVerifier, optional = false, adminOnly = 
       } catch {
         throw new DomainError('Sign-in could not be verified.', 401);
       }
-      if (!claims.uid || claims.email_verified !== true ||
-          claims.firebase?.sign_in_provider !== 'google.com' || !claims.email) {
-        throw new DomainError('Use a verified Google account to continue.', 403);
+      if (!claims.uid || !claims.email || !isSupportedVerifiedIdentity({
+        uid: claims.uid,
+        email: claims.email,
+        emailVerified: claims.email_verified,
+        signInProvider: claims.firebase?.sign_in_provider
+      })) {
+        throw new DomainError('Use a verified Google or email/password account to continue.', 403);
       }
       const identity = {
         uid: claims.uid,
@@ -419,6 +434,7 @@ export function createApiRouter(
       const roundsResult = await pool.query<{
         round_id: string;
         matchday_id: string;
+        matchday_number: number;
         league_code: string;
         league_name: string;
         home_team: string;
@@ -444,7 +460,16 @@ export function createApiRouter(
           status: string;
         }>;
       }>(
-        `SELECT r.round_id, r.matchday_id, r.league_code, l.league_name, r.home_team, r.away_team,
+        `WITH recent_settled AS (
+           SELECT round_id,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY league_code ORDER BY settled_at DESC, round_id
+                  ) AS result_rank
+           FROM vfs_rounds
+           WHERE status = 'SETTLED' AND settled_at >= NOW() - INTERVAL '1 day'
+         )
+         SELECT r.round_id, r.matchday_id, r.matchday_number,
+                r.league_code, l.league_name, r.home_team, r.away_team,
                 r.status, r.home_odds_x10000, r.draw_odds_x10000, r.away_odds_x10000,
                 r.betting_closes_at, r.started_at, r.settles_at, r.settled_at,
                 r.home_goals, r.away_goals, r.result_selection,
@@ -461,11 +486,15 @@ export function createApiRouter(
              'odds_x10000', m.odds_x10000::TEXT,
              'status', m.status
            ) ORDER BY m.market_key, m.line_x10000 NULLS FIRST, m.team_key, m.selection_key) AS markets
-           FROM vfs_markets m WHERE m.round_id = r.round_id
+           FROM vfs_markets m
+           WHERE m.round_id = r.round_id AND r.status IN ('BETTING', 'RUNNING')
          ) vm ON TRUE
+         LEFT JOIN recent_settled recent ON recent.round_id = r.round_id
          WHERE r.status IN ('BETTING', 'RUNNING')
-         ORDER BY r.league_code, r.betting_closes_at, r.home_team
-         LIMIT 100`
+            OR (r.status = 'SETTLED' AND recent.result_rank <= 10)
+         ORDER BY CASE WHEN r.status IN ('BETTING', 'RUNNING') THEN 0 ELSE 1 END,
+                  r.league_code, r.matchday_number, r.betting_closes_at, r.home_team
+         LIMIT 300`
       );
       res.json({
         server_epoch_ms: Date.now(),
@@ -473,6 +502,7 @@ export function createApiRouter(
         rounds: roundsResult.rows.map((round) => ({
           round_id: round.round_id,
           matchday_id: round.matchday_id,
+          matchday_number: round.matchday_number,
           league_code: round.league_code,
           league_name: round.league_name,
           home_team: round.home_team,
@@ -975,6 +1005,56 @@ export function createApiRouter(
       next(error);
     }
   });
+
+  router.get('/admin/withdrawals/pending', authenticate(verifyToken, false, true), async (_req, res, next) => {
+    try {
+      const result = await pool.query<{
+        withdrawal_id: string;
+        user_id: string;
+        amount_units: string;
+        destination_address: string;
+        token_mint: string;
+        created_at: Date;
+      }>(
+        `SELECT withdrawal_id, user_id, amount_units, destination_address, token_mint, created_at
+         FROM withdrawal_requests
+         WHERE status = 'PENDING_ADMIN_REVIEW'
+         ORDER BY created_at
+         LIMIT 100`
+      );
+      res.json({
+        withdrawals: result.rows.map((row) => ({
+          withdrawalId: row.withdrawal_id,
+          userId: row.user_id,
+          amount: formatUnits(row.amount_units),
+          destinationAddress: row.destination_address,
+          tokenMint: row.token_mint,
+          createdAt: row.created_at.toISOString()
+        }))
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    '/admin/withdrawals/:withdrawalId/approve',
+    authenticate(verifyToken, false, true),
+    async (req, res, next) => {
+      try {
+        const withdrawalId = z.string().uuid().safeParse(req.params.withdrawalId);
+        if (!withdrawalId.success) throw new DomainError('A valid withdrawal ID is required.', 400);
+        const result = await approveWithdrawalRequest(
+          pool,
+          withdrawalId.data,
+          identityFrom(req).uid
+        );
+        res.status(202).json({ withdrawal: result });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
 
   router.post('/wager/football', authenticate(verifyToken), async (req, res, next) => {
     try {

@@ -136,31 +136,16 @@ async function route(req, res) {
       return send(res, 200, { ok: true, withdrawals: result.rows });
     }
     if (path === '/api/withdraw' && req.method === 'POST') {
-      const body = await readJson(req);
-      const amount = Number(body.amount);
-      const rail = String(body.rail || 'SOLANA').toUpperCase();
-      const destination = String(body.destinationWallet || body.userWallet || body.cardNumber || '').trim();
-      if (!Number.isFinite(amount) || amount < 100) return send(res, 400, { error: 'INVALID_WITHDRAWAL_AMOUNT', minAmount: 100 });
-      if (!destination) return send(res, 400, { error: 'DESTINATION_WALLET_REQUIRED' });
-      if (!['SOLANA','SMART_CHAIN','HOT_WALLET','CARD_RAIL'].includes(rail)) return send(res, 400, { error: 'UNSUPPORTED_RAIL' });
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        const balance = await client.query('SELECT profit_balance FROM user_balances WHERE user_id=$1 FOR UPDATE', [user.id]);
-        if (!balance.rows.length || Number(balance.rows[0].profit_balance) < amount) { await client.query('ROLLBACK'); return send(res, 409, { error: 'INSUFFICIENT_PROFIT_BALANCE' }); }
-        await client.query('UPDATE user_balances SET profit_balance=profit_balance-$2::numeric, updated_at=now() WHERE user_id=$1', [user.id,decimal(amount)]);
-        const txRef = `wdraw_${crypto.randomUUID()}`;
-        const inserted = await client.query(`INSERT INTO withdrawal_requests (user_id,amount,rail,user_wallet,settlement_wallet,contract_or_program_ref,status,tx_ref) VALUES ($1,$2::numeric,$3,$4,$5,$5,'PENDING_MANUAL_APPROVAL',$6) RETURNING id,status`, [user.id,decimal(amount),rail,destination,WALLET,txRef]);
-        await client.query('COMMIT');
-        return send(res, 201, { ok: true, withdrawalId: inserted.rows[0].id, txRef, status: inserted.rows[0].status });
-      } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
+      return send(res, 410, {
+        error: 'WITHDRAWAL_ENDPOINT_DEPRECATED',
+        message: 'Use POST /api/wallet/withdraw on the current API.'
+      });
     }
     if (path === '/api/approve-withdrawal' && req.method === 'POST') {
-      if (!process.env.WITHDRAWAL_APPROVAL_SECRET || req.headers['x-admin-key'] !== process.env.WITHDRAWAL_APPROVAL_SECRET) return send(res, 401, { error: 'UNAUTHORIZED_APPROVER' });
-      const body = await readJson(req);
-      const result = await pool.query("UPDATE withdrawal_requests SET status=$2,approved_at=now(),tx_ref=COALESCE($3,tx_ref) WHERE id=$1 AND status='PENDING_MANUAL_APPROVAL' RETURNING id,status", [Number(body.withdrawalId),String(body.decision).toUpperCase()==='REJECT'?'REJECTED':'APPROVED',body.txHash || null]);
-      if (!result.rowCount) return send(res, 404, { error: 'WITHDRAWAL_NOT_FOUND_OR_FINALIZED' });
-      return send(res, 200, { ok: true, ...result.rows[0] });
+      return send(res, 410, {
+        error: 'APPROVAL_ENDPOINT_DEPRECATED',
+        message: 'Use the authenticated admin withdrawal approval endpoint on the current API.'
+      });
     }
     return send(res, 404, { error: 'API_ROUTE_NOT_FOUND' });
   } catch (error) {

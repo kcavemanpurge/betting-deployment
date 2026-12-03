@@ -235,19 +235,3 @@ export class UnifiedSettlementService {
     }
   }
 }
-
-// Default simulation adapters for local testing / staging environments only
-export const createDefaultAdapters = (): ChainSettlementAdapters => ({
-  async hotWalletDispatch({ referenceId }) {
-    const txHash = `0xhw_${Date.now().toString(16)}_${Math.random().toString(16).substring(2, 8)}_${referenceId.slice(-6)}`;
-    return { txHash, gasFee: '0.0002' };
-  },
-  async settleSolanaContract({ settlementId }) {
-    const signature = `sol_sig_${Date.now()}_${Math.random().toString(36).substring(2, 10)}_${settlementId.slice(-6)}`;
-    return { signature, feeSol: '0.0001' };
-  },
-  async settleSmartChainContract({ settlementId }) {
-    const txHash = `0xevm_${Date.now().toString(16)}_${Math.random().toString(16).substring(2, 10)}_${settlementId.slice(-6)}`;
-    return { txHash, gasWei: '0.0000' };
-  },
-});

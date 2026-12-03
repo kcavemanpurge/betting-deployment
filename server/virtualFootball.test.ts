@@ -26,7 +26,11 @@ function fakePool(
 
 test('virtual score simulation produces bounded, rating-informed goal counts', () => {
   const score = simulateScore(75, 75, () => 0.5);
-  assert.deepEqual(score, { homeGoals: 2, awayGoals: 1 });
+  assert.deepEqual(score, {
+    homeGoals: 2,
+    awayGoals: 1,
+    firstGoalSelection: 'HOME'
+  });
   assert.throws(() => simulateScore(75, 75, () => 1));
 });
 
