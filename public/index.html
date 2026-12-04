@@ -69,7 +69,7 @@
       <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live Events</a>
       <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFS</small></a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
-      <a class="nav-link" href="#account" data-view="account"><span>♙</span>User Profile &amp; History</a>
+      <a class="nav-link" href="#account" data-view="account"><span>♙</span>User Profile &amp; Transactions</a>
       <p class="nav-footnote">Wagers are settled by the live service. Local previews are clearly labeled.</p>
     </aside>
 
@@ -96,6 +96,99 @@
             <span class="hub-card-icon">⚽</span><small>SIMULATED EVENTS</small><strong>Virtual Football</strong>
             <span>Bet during the countdown, then follow settlement.</span><b>Open VFS matchday →</b>
           </a>
+          <a class="hub-card" href="#on-demand-vfs" data-open-view="on-demand">
+            <span class="hub-card-icon">⚽</span><small>INSTANT-START MATCHES</small><strong>On-demand Virtual Football</strong>
+            <span>Start a server-run match now or join an active event.</span><b>Enter the on-demand arena →</b>
+          </a>
+        </div>
+      </section>
+
+      <section class="panel on-demand-panel" id="on-demand-vfs" aria-labelledby="on-demand-title" data-view-membership="on-demand">
+        <div class="panel-heading">
+          <div><p class="eyebrow">GAME ARENA · SERVER-RUN EVENT</p><h2 id="on-demand-title">On-demand Virtual Football</h2></div>
+          <span id="on-demand-arena-status" class="status-chip">CONNECTING</span>
+        </div>
+        <div class="on-demand-heading-actions">
+          <p class="on-demand-disclaimer">Start a real server-persisted match immediately, with no scheduled pre-match countdown. Choose player actions while the match is live.</p>
+          <button class="practice-back" type="button" data-practice-back>Back to Game Arena</button>
+        </div>
+        <form id="on-demand-start-form" class="on-demand-start-form">
+          <label for="on-demand-league">LEAGUE</label>
+          <select id="on-demand-league" name="leagueCode">
+            <option value="EPL">Premier League</option>
+            <option value="LALIGA">La Liga</option>
+            <option value="SERIEA">Serie A</option>
+            <option value="BUNDESLIGA">Bundesliga</option>
+            <option value="LIGUE1">Ligue 1</option>
+          </select>
+          <button id="on-demand-start" class="button button-primary" type="submit">Start match now</button>
+          <p id="on-demand-message" class="inline-message" role="status" aria-live="polite">Sign in to start or join a server-run match.</p>
+        </form>
+        <div class="on-demand-layout">
+          <section class="on-demand-lobby" aria-labelledby="on-demand-lobby-title">
+            <div class="module-history-heading"><h3 id="on-demand-lobby-title">Live and recent events</h3><button id="on-demand-refresh" class="history-refresh" type="button">Refresh</button></div>
+            <div id="on-demand-match-list" class="on-demand-match-list"><p class="history-empty">Loading on-demand events…</p></div>
+          </section>
+          <section id="on-demand-current-match" class="on-demand-current-match" aria-label="Selected on-demand match" hidden>
+            <div class="practice-heading">
+              <div><span class="practice-kicker">NO PRE-MATCH COUNTDOWN</span><strong id="on-demand-league-name">—</strong></div>
+              <div class="practice-heading-actions">
+                <span id="on-demand-match-status" class="practice-live">WAITING</span>
+                <span id="on-demand-your-side" class="status-chip">NOT JOINED</span>
+              </div>
+            </div>
+            <div class="practice-scoreboard">
+              <div><strong id="on-demand-home-team">—</strong><small>HOME</small></div>
+              <strong id="on-demand-score" class="practice-score">0 — 0</strong>
+              <div class="practice-away"><strong id="on-demand-away-team">—</strong><small>AWAY</small></div>
+            </div>
+            <div class="practice-clock"><span id="on-demand-match-clock">00:00</span><span id="on-demand-participants">1 / 2 PLAYERS</span></div>
+            <button id="on-demand-join" class="button button-outline" type="button" hidden>Join match as away player</button>
+            <div class="on-demand-visual">
+              <svg id="on-demand-pitch" class="practice-pitch on-demand-pitch" viewBox="0 0 1000 560" role="img" aria-label="Server-run on-demand virtual football match">
+                <rect class="pitch-grass" x="12" y="12" width="976" height="536" rx="12" />
+                <rect class="pitch-stripes" x="12" y="12" width="976" height="536" rx="12" />
+                <rect class="pitch-boundary" x="36" y="36" width="928" height="488" rx="2" />
+                <path class="pitch-markings" d="M 500 36 V 524 M 36 168 H 153 V 392 H 36 M 36 226 H 82 V 334 H 36 M 964 168 H 847 V 392 H 964 M 964 226 H 918 V 334 H 964" />
+                <circle class="pitch-markings" cx="500" cy="280" r="82" />
+                <circle class="pitch-center-mark" cx="500" cy="280" r="4" />
+                <g id="on-demand-field-players" class="on-demand-field-players" aria-hidden="true"></g>
+                <path id="on-demand-trajectory" class="on-demand-trajectory" d="" />
+                <circle id="on-demand-target" class="on-demand-target" cx="500" cy="280" r="14" />
+                <g id="on-demand-player-marker" class="practice-player home-player" transform="translate(320 280)" aria-hidden="true">
+                  <circle class="player-shadow" cx="1" cy="4" r="15" />
+                  <circle class="player-body" r="13" />
+                  <path class="player-direction" d="M 0 -19 L 5 -12 L -5 -12 Z" />
+                  <text id="on-demand-player-number" class="player-number" y="3">10</text>
+                </g>
+                <circle id="on-demand-ball" class="practice-ball" cx="320" cy="280" r="7" />
+              </svg>
+              <div class="practice-legend"><span><i class="home-marker"></i>HOME</span><span><i class="away-marker"></i>AWAY</span><span><i class="ball-marker"></i>BALL</span></div>
+            </div>
+            <form id="on-demand-action-form" class="on-demand-controls">
+              <label for="on-demand-player">PLAYER ICON</label>
+              <select id="on-demand-player" name="playerNumber">
+                <option value="7">#7 · Winger</option>
+                <option value="9">#9 · Forward</option>
+                <option value="10" selected>#10 · Playmaker</option>
+                <option value="11">#11 · Captain</option>
+              </select>
+              <label for="on-demand-action">PLAY TYPE</label>
+              <select id="on-demand-action" name="actionType">
+                <option value="PASS">Pass</option>
+                <option value="DRIBBLE">Dribble</option>
+                <option value="SHOT">Shot</option>
+              </select>
+              <label for="on-demand-distance">PLAY DISTANCE <output id="on-demand-distance-value" for="on-demand-distance">20 m</output></label>
+              <input id="on-demand-distance" name="distanceM" type="range" min="5" max="40" step="5" value="20">
+              <button id="on-demand-submit" class="button button-primary" type="submit" disabled>Play selected action</button>
+              <p id="on-demand-action-message" class="inline-message" role="status" aria-live="polite">Join this match to take a player action.</p>
+            </form>
+            <div class="on-demand-action-feed">
+              <strong>SERVER EVENT FEED</strong>
+              <div id="on-demand-action-log"><p class="history-empty">Actions appear when a player joins and plays.</p></div>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -125,6 +218,10 @@
             </div>
           </div>
           <div id="aviator-activity-list" class="aviator-activity-list" role="tabpanel"></div>
+        </section>
+        <section class="module-history" aria-labelledby="aviator-history-title">
+          <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · AVIATOR</p><h3 id="aviator-history-title">My Aviator tickets</h3></div><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
+          <div id="aviator-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see Aviator wagers.</p></div>
         </section>
         <div class="aviator-play-layout">
           <div class="flight-stage">
@@ -245,6 +342,10 @@
         </div>
         <p id="sports-empty" class="empty-state">No upcoming fixtures are available for the selected filters.</p>
         <div id="sports-events" class="event-list" aria-label="Upcoming sports events"></div>
+        <section class="module-history" aria-labelledby="sports-history-title">
+          <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · SPORTS</p><h3 id="sports-history-title">My sports tickets</h3></div><button class="history-refresh" type="button" data-refresh-history="FOOTBALL">Refresh</button></div>
+          <div id="sports-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see sports wagers.</p></div>
+        </section>
       </section>
 
       <section class="panel event-section" id="live-events" aria-labelledby="live-title" data-view-membership="live" data-event-view="live">
@@ -269,12 +370,19 @@
           <div><p class="eyebrow">VIRTUAL FOOTBALL · SERVER SIMULATION</p><h2 id="vfs-title">Matches</h2></div>
           <span id="vfs-count" class="status-chip">CONNECTING</span>
         </div>
+        <div class="vfs-view-tabs" role="tablist" aria-label="Virtual football views">
+          <button type="button" role="tab" data-vfs-view="matches" aria-selected="true">Upcoming</button>
+          <button type="button" role="tab" data-vfs-view="live" aria-selected="false">Live matches <span id="vfs-live-count">0</span></button>
+          <button type="button" role="tab" data-vfs-view="visualizer" aria-selected="false">Match visualizer</button>
+          <button type="button" role="tab" data-vfs-view="tables" aria-selected="false">Tables</button>
+          <button type="button" role="tab" data-vfs-view="history" aria-selected="false">My tickets</button>
+        </div>
         <div class="vfs-matchday-bar">
-          <span id="vfs-season-tag" class="vfs-season-tag">2026/27</span>
+          <span id="vfs-season-tag" class="vfs-season-tag">ALL LEAGUES</span>
           <label class="vfs-league-select-wrap">
             <span class="sr-only">Select virtual football league</span>
             <select id="vfs-league-select" aria-label="Select virtual football league">
-              <option value="">Loading leagues…</option>
+              <option value="ALL">Loading all leagues…</option>
             </select>
           </label>
           <label class="vfs-matchday-select-wrap">
@@ -285,7 +393,7 @@
           </label>
           <span id="vfs-matchday-clock" class="vfs-matchday-clock">--:--</span>
         </div>
-        <p id="vfs-message" class="vfs-message" role="status">Waiting for the server to schedule the next match.</p>
+        <p id="vfs-message" class="vfs-message" role="status">Server countdowns open betting before each scheduled match. Matches start automatically when the countdown ends.</p>
         <button id="vfs-sign-in" class="button button-outline" type="button">Sign in to place virtual wagers</button>
         <div id="vfs-market-tabs" class="vfs-market-tabs" role="tablist" aria-label="Virtual football markets">
           <button type="button" role="tab" data-vfs-market="MATCH_RESULT" aria-selected="true">1X2 Winner</button>
@@ -296,8 +404,11 @@
         </div>
         <div id="practice-match" class="practice-match" aria-label="Virtual football match view" hidden>
           <div class="practice-heading">
-            <div><span class="practice-kicker">SERVER SIMULATION</span><strong>Selected match</strong></div>
-            <span id="practice-status" class="practice-live">WAITING</span>
+            <div><span class="practice-kicker">LIVE MATCH · ON-DEMAND VIEW</span><strong>Selected match</strong></div>
+            <div class="practice-heading-actions">
+              <span id="practice-status" class="practice-live">WAITING</span>
+              <button id="practice-back" class="practice-back" type="button">Back to live matches</button>
+            </div>
           </div>
           <div class="practice-scoreboard">
             <div><strong id="practice-home-name">—</strong><small>HOME</small></div>
@@ -305,27 +416,35 @@
             <div class="practice-away"><strong id="practice-away-name">—</strong><small>AWAY</small></div>
           </div>
           <div class="practice-clock"><span id="practice-minute">—</span><span id="practice-possession">SERVER ROUND STATUS</span></div>
-          <svg id="practice-pitch" class="practice-pitch" viewBox="0 0 800 420" role="img" aria-label="Animated virtual football pitch for the selected VFS match">
-            <rect class="pitch-grass" x="10" y="10" width="780" height="400" rx="8" />
-            <rect class="pitch-boundary" x="28" y="28" width="744" height="364" />
-            <path class="pitch-markings" d="M 400 28 V 392 M 28 210 H 110 V 115 H 28 M 28 305 H 110 V 210 M 772 210 H 690 V 115 H 772 M 772 305 H 690 V 210" />
-            <circle class="pitch-markings" cx="400" cy="210" r="63" />
-            <circle class="pitch-markings" cx="400" cy="210" r="3" />
-            <g id="practice-players">
-              <g class="practice-player home-player" data-x="155" data-y="112"><circle r="14"/><text y="4">2</text></g>
-              <g class="practice-player home-player" data-x="155" data-y="210"><circle r="14"/><text y="4">4</text></g>
-              <g class="practice-player home-player" data-x="155" data-y="308"><circle r="14"/><text y="4">5</text></g>
-              <g class="practice-player home-player" data-x="290" data-y="162"><circle r="14"/><text y="4">8</text></g>
-              <g class="practice-player home-player" data-x="290" data-y="258"><circle r="14"/><text y="4">10</text></g>
-              <g class="practice-player away-player" data-x="645" data-y="112"><circle r="14"/><text y="4">2</text></g>
-              <g class="practice-player away-player" data-x="645" data-y="210"><circle r="14"/><text y="4">4</text></g>
-              <g class="practice-player away-player" data-x="645" data-y="308"><circle r="14"/><text y="4">5</text></g>
-              <g class="practice-player away-player" data-x="510" data-y="162"><circle r="14"/><text y="4">8</text></g>
-              <g class="practice-player away-player" data-x="510" data-y="258"><circle r="14"/><text y="4">10</text></g>
-            </g>
-            <circle id="practice-ball" class="practice-ball" cx="400" cy="210" r="7" />
+          <div class="practice-view-controls" role="group" aria-label="Live match display">
+            <button type="button" data-vfs-presentation="simulation" aria-pressed="true">Animated match</button>
+            <button type="button" data-vfs-presentation="scores" aria-pressed="false">Scores only</button>
+          </div>
+          <svg id="practice-pitch" class="practice-pitch" viewBox="0 0 1000 560" role="img" aria-label="Animated tactical view of the selected server-simulated football match">
+            <defs>
+              <linearGradient id="pitch-gradient" x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0" stop-color="#37674d" />
+                <stop offset="1" stop-color="#244b38" />
+              </linearGradient>
+              <pattern id="pitch-stripes" width="160" height="500" patternUnits="userSpaceOnUse">
+                <rect width="80" height="500" fill="#ffffff08" />
+              </pattern>
+            </defs>
+            <rect class="pitch-grass" x="12" y="12" width="976" height="536" rx="12" />
+            <rect class="pitch-stripes" x="12" y="12" width="976" height="536" rx="12" />
+            <rect class="pitch-boundary" x="36" y="36" width="928" height="488" rx="2" />
+            <path class="pitch-markings" d="M 500 36 V 524 M 36 168 H 153 V 392 H 36 M 36 226 H 82 V 334 H 36 M 964 168 H 847 V 392 H 964 M 964 226 H 918 V 334 H 964" />
+            <circle class="pitch-markings" cx="500" cy="280" r="82" />
+            <circle class="pitch-center-mark" cx="500" cy="280" r="4" />
+            <path class="pitch-arc" d="M 153 220 A 62 62 0 0 1 153 340 M 847 220 A 62 62 0 0 0 847 340" />
+            <path class="pitch-goal" d="M 36 226 H 18 V 334 H 36 M 964 226 H 982 V 334 H 964" />
+            <path id="practice-ball-trail" class="practice-ball-trail" d="" />
+            <g id="practice-players" aria-hidden="true"></g>
+            <circle id="practice-ball-glow" class="practice-ball-glow" cx="500" cy="280" r="15" />
+            <circle id="practice-ball" class="practice-ball" cx="500" cy="280" r="7" />
           </svg>
-          <p class="practice-disclaimer">Scores, odds, wagers, and payouts are recorded and settled by the server. Guests can follow rounds but cannot wager.</p>
+          <div class="practice-legend"><span><i class="home-marker"></i>HOME</span><span><i class="away-marker"></i>AWAY</span><span><i class="ball-marker"></i>BALL</span></div>
+          <p class="practice-disclaimer">The animation is an on-demand visual of the live round; scores and settlement remain server-controlled. The round follows its normal countdown and duration.</p>
         </div>
         <p id="vfs-empty" class="empty-state">Waiting for the first scheduled match.</p>
         <div id="vfs-events" class="event-list"></div>
@@ -339,18 +458,16 @@
           </div>
           <button id="vfs-place-bet" class="button button-primary vfs-place-bet" type="button" disabled>PLACE BET</button>
         </div>
-        <p class="small-note">Accumulator picks can span different matches (up to 10 legs). Wagers use your authenticated balance and the server-set odds.</p>
+        <p class="small-note">Build one accumulator from upcoming matches across all available leagues, up to 10 distinct fixtures. Wagers use your authenticated balance and server-set odds.</p>
         <div class="league-source" id="league-source" hidden>
           <div class="league-source-heading"><strong>2026/27 · <span id="vfs-table-league">Virtual League</span></strong><span>TABLE</span></div>
           <div id="league-catalog" class="league-catalog"></div>
           <p id="league-source-empty" class="league-source-empty">Virtual football team data is unavailable.</p>
         </div>
-        <div class="vfs-bottom-nav" role="tablist" aria-label="Virtual football views">
-          <button type="button" role="tab" data-vfs-view="matches" aria-selected="true">Matches</button>
-          <button type="button" role="tab" data-vfs-view="live" aria-selected="false">Live <span id="vfs-live-count">0</span></button>
-          <button type="button" role="tab" data-vfs-view="tables" aria-selected="false">Table</button>
-          <button type="button" role="tab" data-vfs-view="account" aria-selected="false">Profile history</button>
-        </div>
+        <section id="vfs-history-view" class="module-history" aria-labelledby="vfs-history-title" hidden>
+          <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · VIRTUAL FOOTBALL</p><h3 id="vfs-history-title">My VFS tickets</h3></div><button class="history-refresh" type="button" data-refresh-history="VFS">Refresh</button></div>
+          <div id="vfs-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see virtual football wagers.</p></div>
+        </section>
       </section>
 
       <section class="panel account-panel" id="account" aria-labelledby="account-title" data-view-membership="account">
@@ -360,6 +477,7 @@
         </div>
         <div class="profile-summary">
           <span>ACCOUNT STATUS<strong id="profile-status">Guest</strong></span>
+          <span>PLAYER<strong id="profile-name-display">Not signed in</strong></span>
         </div>
         <form id="account-profile-form" class="account-form">
           <div class="module-history-heading"><h3>Profile details</h3><span id="profile-save-status" class="small-note">Sign in to create your account.</span></div>
@@ -424,27 +542,6 @@
             </table>
           </div>
         </div>
-        <section class="ticket-history-section" aria-labelledby="ticket-history-title">
-          <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · TICKET HISTORY</p><h3 id="ticket-history-title">Your tickets</h3></div><button class="history-refresh" type="button" data-refresh-my-bets>Refresh tickets</button></div>
-          <div class="ticket-history-tabs" role="group" aria-label="Filter ticket history">
-            <button type="button" data-ticket-history-filter="all" aria-pressed="true" class="active">All tickets</button>
-            <button type="button" data-ticket-history-filter="AVIATOR" aria-pressed="false">Aviator</button>
-            <button type="button" data-ticket-history-filter="FOOTBALL" aria-pressed="false">Sports</button>
-            <button type="button" data-ticket-history-filter="VFS" aria-pressed="false">Virtual Football</button>
-          </div>
-          <section class="module-history" data-ticket-history-group="AVIATOR" aria-labelledby="aviator-history-title">
-            <div class="module-history-heading"><h4 id="aviator-history-title">Aviator</h4><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
-            <div id="aviator-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see Aviator wagers.</p></div>
-          </section>
-          <section class="module-history" data-ticket-history-group="FOOTBALL" aria-labelledby="sports-history-title">
-            <div class="module-history-heading"><h4 id="sports-history-title">Sports</h4><button class="history-refresh" type="button" data-refresh-history="FOOTBALL">Refresh</button></div>
-            <div id="sports-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see sports wagers.</p></div>
-          </section>
-          <section class="module-history" data-ticket-history-group="VFS" aria-labelledby="vfs-history-title">
-            <div class="module-history-heading"><h4 id="vfs-history-title">Virtual football</h4><button class="history-refresh" type="button" data-refresh-history="VFS">Refresh</button></div>
-            <div id="vfs-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see virtual football wagers.</p></div>
-          </section>
-        </section>
       </section>
     </main>
 
@@ -491,9 +588,9 @@
         <p class="parlay-note">VFS accumulators support 2–10 different matches. Sportsbook tickets remain single-selection.</p>
       </div>
       <div id="my-bets-rail" class="slip-content rail-history-content" role="tabpanel" aria-labelledby="slip-tab-my-bets" hidden>
-        <div class="my-bets-heading"><strong>Recent tickets · This section</strong><button type="button" data-open-view="account" aria-label="Open profile and full history">↗</button></div>
+        <div class="my-bets-heading"><strong>Recent tickets · This section</strong><button type="button" data-open-view="account" aria-label="Open profile and transaction history">↗</button></div>
         <div id="rail-bet-history-list" class="rail-history"><p class="history-empty">Sign in to see your wagers.</p></div>
-        <a class="rail-history-link" href="#account" data-open-view="account">Open Profile &amp; History</a>
+        <a class="rail-history-link" href="#account" data-open-view="account">Open Profile &amp; Transactions</a>
       </div>
       <div class="rail-footer"><span>SECURE SERVER SETTLEMENT</span><span>UTC · <strong id="rail-clock">--:--:--</strong></span></div>
     </aside>

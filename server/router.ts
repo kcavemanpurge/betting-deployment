@@ -27,6 +27,13 @@ import {
 } from './withdrawals.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 import { supportedLeagues } from './footballFeedWorker.js';
+import { virtualFootballLeagues } from './virtualFootball.js';
+import {
+  createOnDemandFootballMatch,
+  joinOnDemandFootballMatch,
+  listOnDemandFootballMatches,
+  submitOnDemandFootballAction
+} from './onDemandFootball.js';
 import {
   decryptKycDocument,
   encryptKycDocument,
@@ -99,6 +106,16 @@ const virtualFootballAccumulatorSchema = z.object({
     marketId: z.string().uuid()
   }).strict()).min(2).max(10),
   stake: z.string().max(32)
+}).strict();
+const onDemandMatchSchema = z.object({
+  leagueCode: z.enum(virtualFootballLeagues)
+}).strict();
+const onDemandActionSchema = z.object({
+  playerNumber: z.number().int().min(1).max(11),
+  actionType: z.enum(['PASS', 'DRIBBLE', 'SHOT']),
+  distanceM: z.number().int().refine((value) =>
+    value >= 5 && value <= 40 && value % 5 === 0,
+  'Play distance must be a value from 5 to 40 metres in 5 metre steps.')
 }).strict();
 
 function marketSelectionLabel(
@@ -555,6 +572,68 @@ export function createApiRouter(
           }))
         }))
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/vfs/on-demand', authenticate(verifyToken, true), async (req, res, next) => {
+    try {
+      res.json(await listOnDemandFootballMatches(
+        pool,
+        req.sovereignIdentity?.uid ?? null
+      ));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/vfs/on-demand', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const body = parseBody(onDemandMatchSchema, req.body);
+      await ensureUser(pool, identity);
+      const match = await createOnDemandFootballMatch(pool, {
+        userId: identity.uid,
+        leagueCode: body.leagueCode,
+        requestKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+      });
+      res.status(201).json({ match });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/vfs/on-demand/:matchId/join', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const matchId = z.string().uuid().parse(req.params.matchId);
+      await ensureUser(pool, identity);
+      const match = await joinOnDemandFootballMatch(pool, {
+        userId: identity.uid,
+        matchId
+      });
+      res.json({ match });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/vfs/on-demand/:matchId/actions', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const matchId = z.string().uuid().parse(req.params.matchId);
+      const body = parseBody(onDemandActionSchema, req.body);
+      await ensureUser(pool, identity);
+      const match = await submitOnDemandFootballAction(pool, {
+        userId: identity.uid,
+        matchId,
+        playerNumber: body.playerNumber,
+        actionType: body.actionType,
+        distanceM: body.distanceM,
+        requestKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+      });
+      res.json({ match });
     } catch (error) {
       next(error);
     }

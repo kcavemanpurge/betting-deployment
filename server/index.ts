@@ -82,6 +82,12 @@ async function main(): Promise<void> {
     standardHeaders: 'draft-7',
     legacyHeaders: false
   }));
+  app.use('/api/vfs/on-demand', rateLimit({
+    windowMs: 60_000,
+    limit: 30,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+  }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 
   const growthRate = Number(process.env.AVIATOR_GROWTH_RATE ?? '0.06');
