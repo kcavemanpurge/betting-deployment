@@ -39,6 +39,12 @@ export interface SettlementConfig {
   hotWalletEvmAddress: string;
 }
 
+export interface SettlementExecutionResult {
+  settlementId: string;
+  txRef: string;
+  status: 'CONFIRMED';
+}
+
 export class UnifiedSettlementService {
   private readonly db: Pool;
   private readonly adapters: ChainSettlementAdapters;
@@ -79,7 +85,7 @@ export class UnifiedSettlementService {
     destinationAddress: string;
     rail: SettlementRail;
     actionType: SettlementActionType;
-  }): Promise<{ settlementId: string; txRef: string; status: string }> {
+  }): Promise<SettlementExecutionResult> {
     const { settlementId, userId, amount, destinationAddress, rail, actionType } = params;
 
     if (!settlementId.trim() || !userId.trim() || !destinationAddress.trim()) {
@@ -140,7 +146,7 @@ export class UnifiedSettlementService {
       reserveClient.release();
     }
 
-    // 2. Dispatch to the target chain adapter after balance lock/reservation is committed
+    // 2. Dispatch to the target chain adapter after balance reservation is committed
     let txRef = '';
     let feePaid = '0';
 
@@ -177,7 +183,7 @@ export class UnifiedSettlementService {
         feePaid = hwRes.gasFee;
       }
     } catch (dispatchErr) {
-      // Compensate/refund reserved withdrawal balance if dispatch failed before broadcast
+      // Compensate reserved withdrawal balance if dispatch failed before broadcast
       const refundClient = await this.db.connect();
       try {
         await refundClient.query('BEGIN');
@@ -235,3 +241,5 @@ export class UnifiedSettlementService {
     }
   }
 }
+
+export default UnifiedSettlementService;
