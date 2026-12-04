@@ -9,6 +9,9 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   base: '/admin/react/',
   publicDir: false,
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production')
+  },
   plugins: [react(), tailwindcss()],
   build: {
     outDir: path.resolve(root, 'public/admin/react'),
