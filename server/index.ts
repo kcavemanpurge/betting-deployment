@@ -29,6 +29,9 @@ async function main(): Promise<void> {
     projectId
   });
   const pool = new Pool({ connectionString: databaseUrl, max: 10 });
+  pool.on('error', (error) => {
+    console.error('[DATABASE] Idle connection error.', error);
+  });
   await pool.query('SELECT 1');
 
   const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '')
