@@ -20,7 +20,9 @@ let previewMode = true;
 let availableBalance = 0;
 let withdrawableBalance = 0;
 const wagerHistory = { AVIATOR: [], FOOTBALL: [], VFS: [] };
+const wagerHistoryLoaded = { AVIATOR: false, FOOTBALL: false, VFS: false };
 let ledgerEntries = [];
+let winNoticeTimeout = null;
 let kycStatus = 'NOT_SUBMITTED';
 let accountProfile = null;
 let accountLoadedUid = null;
@@ -84,7 +86,6 @@ const elements = {
   aviatorReturnTwo: byId('aviator-return-two'),
   aviatorActivityList: byId('aviator-activity-list'),
   marketEvents: byId('market-events'),
-  hubQuickPicks: byId('hub-quick-picks'),
   sportsEvents: byId('sports-events'),
   liveEvents: byId('live-events-list'),
   marketsCount: byId('markets-count'),
@@ -99,8 +100,6 @@ const elements = {
   sportsLeague: byId('sports-league'),
   liveSport: byId('live-sport'),
   liveLeague: byId('live-league'),
-  hubLiveCount: byId('hub-live-count'),
-  hubMarketCount: byId('hub-market-count'),
   hubVfsStatus: byId('hub-vfs-status'),
   marketAccessMessage: byId('market-access-message'),
   selectedMarket: byId('selected-market'),
@@ -157,6 +156,7 @@ const elements = {
   railBetHistoryList: byId('rail-bet-history-list'),
   slipTabCount: byId('slip-tab-count'),
   hotMatchesList: byId('hot-matches-list'),
+  ticketWinNotice: byId('ticket-win-notice'),
   vfsEvents: byId('vfs-events'),
   vfsEmpty: byId('vfs-empty'),
   vfsTitle: byId('vfs-title'),
@@ -260,8 +260,6 @@ function showMessage(element, message, kind = '') {
   element.textContent = message;
   element.dataset.kind = kind;
 }
-renderHubQuickPicks();
-
 function money(value) {
   if (typeof value !== 'string' || !/^\d+(?:\.\d{1,4})?$/.test(value)) return '—';
   return `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -694,27 +692,6 @@ function marketMatchesFilter(event) {
   );
 }
 
-function renderSidebarFilterAvailability() {
-  const leagueOptions = [...elements.marketsLeague.options].slice(1);
-  for (const button of document.querySelectorAll('[data-sidebar-league]')) {
-    const requestedLeague = button.dataset.sidebarLeague.toLowerCase();
-    const option = leagueOptions.find((entry) =>
-      entry.value.toLowerCase() === requestedLeague ||
-      entry.value.toLowerCase().includes(requestedLeague)
-    );
-    button.disabled = !option;
-  }
-  const sportOptions = [...elements.marketsSport.options].slice(1);
-  for (const button of document.querySelectorAll('[data-sidebar-sport]')) {
-    const requestedSport = button.dataset.sidebarSport.toLowerCase();
-    const option = sportOptions.find((entry) =>
-      entry.value.toLowerCase() === requestedSport ||
-      entry.value.toLowerCase().includes(requestedSport)
-    );
-    button.disabled = !option;
-  }
-}
-
 function renderHotMatches() {
   const matches = marketEvents
     .filter((event) =>
@@ -756,51 +733,6 @@ function renderHotMatches() {
       }
     });
     elements.hotMatchesList.append(item);
-  }
-}
-
-function renderHubQuickPicks() {
-  const fixtures = marketEvents.filter((event) =>
-    String(event.status).toUpperCase() === 'SCHEDULED' &&
-    Array.isArray(event.market_odds) &&
-    event.market_odds.some((market) => market.status === 'OPEN' && Number(market.odds) >= 1)
-  );
-  const leaguePicks = new Map();
-  for (const event of fixtures) {
-    if (!leaguePicks.has(event.league)) leaguePicks.set(event.league, event);
-  }
-  elements.hubQuickPicks.replaceChildren();
-  if (!leaguePicks.size) {
-    elements.hubQuickPicks.append(node('p', 'empty-state',
-      'No featured selections right now. Odds appear here when the live sports feed provides fresh prices.'));
-    return;
-  }
-  for (const [league, event] of leaguePicks) {
-    const openMarkets = event.market_odds
-      .filter((market) => market.status === 'OPEN' && Number(market.odds) >= 1)
-      .sort((left, right) => Number(left.odds) - Number(right.odds));
-    const favorite = openMarkets[0];
-    if (!favorite) continue;
-    const card = node('article', 'quick-pick-card');
-    card.append(
-      node('small', '', league ?? event.sport ?? 'SPORT'),
-      node('strong', '', `${event.home_team} vs ${event.away_team}`)
-    );
-    const pick = node('button', 'quick-pick-button',
-      `${favorite.label ?? marketLabel(
-        favorite.selection_key,
-        favorite.market_key,
-        favorite.line,
-        favorite.team_key,
-        event.home_team,
-        event.away_team
-      )} · ${formatDecimalOdds(favorite.odds)}`);
-    pick.type = 'button';
-    pick.disabled = !authToken || favorite.status !== 'OPEN';
-    pick.title = authToken ? 'Add this featured price to your bet slip.' : 'Sign in to add a selection.';
-    pick.addEventListener('click', () => selectMarket(favorite, event));
-    card.append(pick);
-    elements.hubQuickPicks.append(card);
   }
 }
 
@@ -873,16 +805,7 @@ function renderEventViews() {
     }
   }
 
-  renderSidebarFilterAvailability();
   renderHotMatches();
-  elements.hubLiveCount.textContent = String(
-    marketEvents.filter((event) => String(event.status).toUpperCase() === 'LIVE').length
-  );
-  elements.hubMarketCount.textContent = String(marketEvents.reduce((total, event) =>
-    total + (Array.isArray(event.market_odds)
-      ? event.market_odds.filter((market) => market.status === 'OPEN').length
-      : 0), 0)
-  );
 
   if (selectedMarket && !marketEvents.some((event) =>
     Array.isArray(event.market_odds) && event.market_odds.some((market) => market.market_id === selectedMarket.marketId)
@@ -1579,6 +1502,70 @@ function createCashoutButton(wager) {
   return button;
 }
 
+function isWinningWager(wager) {
+  return String(wager.status ?? '').toUpperCase() === 'WON';
+}
+
+function renderWagerTicket(wager, compact = false) {
+  const status = String(wager.status ?? 'OPEN').replaceAll('_', ' ');
+  const won = isWinningWager(wager);
+  const card = node(
+    'details',
+    `ticket-card ${compact ? 'rail-ticket-card' : 'module-wager-card'}${won ? ' ticket-won' : ''}`
+  );
+  card.dataset.wagerId = wager.wager_id;
+
+  const summary = node('summary', 'ticket-summary');
+  const identity = node('div', 'ticket-summary-identity');
+  const statusLine = node('div', 'ticket-status-line');
+  statusLine.append(
+    node('span', 'ticket-type', wager.wager_type),
+    node('span', `ticket-status${won ? ' ticket-status-win' : ''}`, won ? '✓ WIN' : status)
+  );
+  identity.append(statusLine, node('strong', 'ticket-event-title', wagerTitle(wager)));
+
+  const stats = node('div', 'ticket-summary-stats');
+  stats.append(
+    node('span', '', `STAKE ${money(wager.stake)}`),
+    node('span', won ? 'ticket-payout-win' : '', `${won ? 'PAYOUT' : 'RETURN'} ${money(wager.payout)}`)
+  );
+  summary.append(identity, stats);
+
+  const details = node('div', 'ticket-details');
+  details.append(
+    node('strong', 'ticket-detail-event', wagerTitle(wager)),
+    node('span', 'ticket-detail-selection', wager.selection_label ?? marketLabel(wager.selection_key)),
+    node('small', 'ticket-detail-meta', `${wager.wager_id.slice(0, 8)} · ${formatWhen(wager.placed_at)}`)
+  );
+  const multiplier = wager.settled_multiplier ?? wager.auto_cashout ?? wager.odds;
+  if (multiplier) details.append(node('small', 'ticket-detail-meta', `ODDS ${formatMultiplier(multiplier)}`));
+  if (isCashoutAvailable(wager)) {
+    const actions = node('div', 'ticket-actions');
+    actions.append(createCashoutButton(wager));
+    details.append(actions);
+  }
+  card.append(summary, details);
+  return card;
+}
+
+function showTicketWinNotice(wager) {
+  const notice = elements.ticketWinNotice;
+  notice.replaceChildren(
+    node('span', 'ticket-win-label', '✓ WINNING TICKET'),
+    node('strong', '', wagerTitle(wager)),
+    node('span', '', `PAYOUT ${money(wager.payout)}`)
+  );
+  notice.hidden = false;
+  notice.classList.remove('is-visible');
+  void notice.offsetWidth;
+  notice.classList.add('is-visible');
+  if (winNoticeTimeout) clearTimeout(winNoticeTimeout);
+  winNoticeTimeout = setTimeout(() => {
+    notice.classList.remove('is-visible');
+    notice.hidden = true;
+  }, 6500);
+}
+
 function renderWagerHistory() {
   for (const [type, target] of [
     ['AVIATOR', elements.aviatorBetHistory],
@@ -1596,29 +1583,7 @@ function renderWagerHistory() {
       continue;
     }
     for (const wager of wagers) {
-    const title = wagerTitle(wager);
-    const selection = wager.selection_label ?? marketLabel(wager.selection_key);
-    const multiplier = wager.settled_multiplier ?? wager.auto_cashout ?? wager.odds;
-    const status = String(wager.status ?? 'OPEN').replaceAll('_', ' ');
-    const card = node('article', 'module-wager-card');
-    const top = node('div', 'module-wager-top');
-    top.append(node('span', '', wager.wager_type), node('span', '', status));
-    const detail = node('div', 'module-wager-detail');
-    detail.append(node('strong', '', title));
-    detail.append(node('span', '', selection));
-    detail.append(node('small', '', `${wager.wager_id.slice(0, 8)} · ${formatWhen(wager.placed_at)}`));
-    const stats = node('div', 'module-wager-stats');
-    stats.append(node('span', '', `STAKE ${money(wager.stake)}`));
-    stats.append(node('span', '', wager.status === 'OPEN'
-      ? `ODDS ${multiplier ? formatMultiplier(multiplier) : 'PENDING'}`
-      : `RETURN ${money(wager.payout)}`));
-    card.append(top, detail, stats);
-    if (isCashoutAvailable(wager)) {
-      const actions = node('div', 'module-wager-actions');
-      actions.append(createCashoutButton(wager));
-      card.append(actions);
-    }
-    target.append(card);
+      target.append(renderWagerTicket(wager));
     }
   }
   renderAviatorActivity();
@@ -1631,27 +1596,16 @@ function renderRailWagerHistory() {
     elements.railBetHistoryList.append(node('p', 'history-empty', 'Sign in to see your wagers.'));
     return;
   }
-  const wagers = Object.values(wagerHistory)
-    .flat()
+  const historyType = activeHistoryType();
+  const wagers = (historyType ? wagerHistory[historyType] : [])
     .sort((left, right) => Date.parse(right.placed_at) - Date.parse(left.placed_at))
-    .slice(0, 10);
+    .slice(0, 5);
   if (!wagers.length) {
     elements.railBetHistoryList.append(node('p', 'history-empty', 'No wagers yet. Placed tickets appear here.'));
     return;
   }
   for (const wager of wagers) {
-    const card = node('article', 'rail-bet-card');
-    const top = node('div', 'rail-bet-top');
-    top.append(
-      node('span', '', wager.wager_type),
-      node('span', '', String(wager.status ?? 'OPEN').replaceAll('_', ' '))
-    );
-    card.append(
-      top,
-      node('strong', '', wagerTitle(wager)),
-      node('div', 'rail-bet-stats', `Stake ${money(wager.stake)} · ${formatWhen(wager.placed_at)}`)
-    );
-    elements.railBetHistoryList.append(card);
+    elements.railBetHistoryList.append(renderWagerTicket(wager, true));
   }
 }
 
@@ -1668,7 +1622,16 @@ async function refreshWagerHistory(type) {
   }
   try {
     const payload = await request(`/api/wagers/me?type=${encodeURIComponent(type)}`);
-    wagerHistory[type] = Array.isArray(payload.wagers) ? payload.wagers : [];
+    const wagers = Array.isArray(payload.wagers) ? payload.wagers : [];
+    if (wagerHistoryLoaded[type]) {
+      const previousWinners = new Set(wagerHistory[type].filter(isWinningWager).map((wager) => wager.wager_id));
+      const newWinner = wagers.find((wager) =>
+        isWinningWager(wager) && !previousWinners.has(wager.wager_id)
+      );
+      if (newWinner) showTicketWinNotice(newWinner);
+    }
+    wagerHistory[type] = wagers;
+    wagerHistoryLoaded[type] = true;
     renderWagerHistory();
   } catch (error) {
     console.error('[CLIENT] Wager history refresh failed.', error);
@@ -1685,7 +1648,7 @@ function activeHistoryType() {
 }
 
 function refreshVisibleWagerHistory() {
-  if (activeView === 'bets') {
+  if (activeView === 'account') {
     for (const type of ['AVIATOR', 'FOOTBALL', 'VFS']) {
       void refreshWagerHistory(type);
     }
@@ -1972,22 +1935,22 @@ function showSelectionInSlip() {
 }
 
 function setActiveView(view, selectedLink = null) {
+  if (view === 'bets') view = 'account';
   activeView = view;
-  document.querySelector('.left-nav').classList.toggle('is-aviator', activeView === 'aviator');
   for (const section of document.querySelectorAll('[data-view-membership]')) {
     const memberships = section.dataset.viewMembership.split(/\s+/);
     section.hidden = !memberships.includes(activeView);
   }
-  elements.rightRail.hidden = !['markets', 'sports', 'live', 'vfs', 'bets'].includes(activeView);
-  setRightRailTab(activeView === 'bets' ? 'my-bets' : 'betslip');
+  elements.rightRail.hidden = !['markets', 'sports', 'live', 'vfs'].includes(activeView);
+  setRightRailTab('betslip');
   if (activeView === 'aviator') {
     if (selectedSlipType !== 'aviator') preAviatorSlipType = selectedSlipType;
     selectSlipType('aviator');
   } else if (selectedSlipType === 'aviator') {
     selectSlipType(preAviatorSlipType);
   }
-  const navView = activeView === 'sports' ? 'markets' : activeView;
-  for (const link of document.querySelectorAll('.primary-nav .nav-link')) {
+  const navView = activeView === 'aviator' ? 'arena' : activeView;
+  for (const link of document.querySelectorAll('.left-nav .nav-link')) {
     const isSelected = selectedLink
       ? link === selectedLink
       : link.dataset.view === navView;
@@ -1997,33 +1960,11 @@ function setActiveView(view, selectedLink = null) {
   }
   if (['markets', 'sports', 'live'].includes(activeView)) renderEventViews();
   if (activeView === 'vfs') void refreshVirtualFootballState();
-  if (activeView === 'account') void refreshAccountProfile(true);
-  else refreshVisibleWagerHistory();
-}
-
-function applySidebarFilters(button) {
-  const view = button.dataset.sidebarView ?? 'markets';
-  setActiveView(view);
-  const selectByView = {
-    markets: [elements.marketsSport, elements.marketsLeague],
-    sports: [elements.sportsSport, elements.sportsLeague],
-    live: [elements.liveSport, elements.liveLeague]
-  }[view];
-  if (!selectByView) return;
-  const [sportSelect, leagueSelect] = selectByView;
-  for (const [select, requested] of [
-    [sportSelect, button.dataset.sidebarSport],
-    [leagueSelect, button.dataset.sidebarLeague]
-  ]) {
-    if (!requested) continue;
-    const normalized = requested.toLowerCase();
-    const match = [...select.options].find((option) =>
-      option.value.toLowerCase() === normalized || option.value.toLowerCase().includes(normalized)
-    );
-    if (match) select.value = match.value;
+  if (activeView === 'account') {
+    void refreshAccountProfile(true);
+    void refreshLedger();
   }
-  renderEventViews();
-  window.history.replaceState(null, '', view === 'live' ? '#live-events' : '#market-board');
+  refreshVisibleWagerHistory();
 }
 
 async function cashoutWager(wager) {
@@ -2361,9 +2302,9 @@ elements.vfsPlaceBet.addEventListener('click', () => {
 });
 document.querySelectorAll('[data-vfs-view]').forEach((tab) => {
   tab.addEventListener('click', () => {
-    if (tab.dataset.vfsView === 'bets') {
-      setActiveView('bets');
-      window.history.replaceState(null, '', '#my-bets');
+    if (tab.dataset.vfsView === 'account') {
+      setActiveView('account');
+      window.history.replaceState(null, '', '#account');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -2441,17 +2382,24 @@ document.querySelectorAll('[data-market-filter]').forEach((button) => {
 elements.railTabBetslip.addEventListener('click', () => setRightRailTab('betslip'));
 elements.railTabMyBets.addEventListener('click', () => {
   setRightRailTab('my-bets');
-  for (const type of ['AVIATOR', 'FOOTBALL', 'VFS']) {
-    void refreshWagerHistory(type);
-  }
-});
-document.querySelectorAll('[data-sidebar-view]').forEach((button) => {
-  button.addEventListener('click', () => applySidebarFilters(button));
+  const type = activeHistoryType();
+  if (type) void refreshWagerHistory(type);
 });
 document.querySelector('[data-refresh-my-bets]').addEventListener('click', () => {
-  for (const type of ['AVIATOR', 'FOOTBALL', 'VFS']) {
-    void refreshWagerHistory(type);
-  }
+  refreshVisibleWagerHistory();
+});
+document.querySelectorAll('[data-ticket-history-filter]').forEach((button) => {
+  button.addEventListener('click', () => {
+    const selectedType = button.dataset.ticketHistoryFilter;
+    for (const tab of document.querySelectorAll('[data-ticket-history-filter]')) {
+      const active = tab === button;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-pressed', String(active));
+    }
+    for (const group of document.querySelectorAll('[data-ticket-history-group]')) {
+      group.hidden = selectedType !== 'all' && group.dataset.ticketHistoryGroup !== selectedType;
+    }
+  });
 });
 document.querySelectorAll('[data-aviator-activity-tab]').forEach((button) => {
   button.addEventListener('click', () => {
@@ -2541,7 +2489,7 @@ elements.vfsSignIn.addEventListener('click', () => {
   else elements.signIn.click();
 });
 elements.refreshKycQueue.addEventListener('click', () => void loadKycQueue());
-document.querySelectorAll('.primary-nav .nav-link').forEach((link) => {
+document.querySelectorAll('.left-nav .nav-link').forEach((link) => {
   link.addEventListener('click', (event) => {
     event.preventDefault();
     const view = link.dataset.view ?? 'arena';
@@ -2852,6 +2800,9 @@ async function initializeFirebaseAuth() {
         wagerHistory.AVIATOR = [];
         wagerHistory.FOOTBALL = [];
         wagerHistory.VFS = [];
+        wagerHistoryLoaded.AVIATOR = false;
+        wagerHistoryLoaded.FOOTBALL = false;
+        wagerHistoryLoaded.VFS = false;
         ledgerEntries = [];
         accountProfile = null;
         accountLoadedUid = null;
@@ -2893,6 +2844,13 @@ async function initializeFirebaseAuth() {
             : 'Sign in to view your account.'
       );
       await refreshState();
+      if (verifiedAccount && activeView === 'account') {
+        await Promise.all([
+          refreshAccountProfile(true),
+          refreshLedger(),
+          ...['AVIATOR', 'FOOTBALL', 'VFS'].map((type) => refreshWagerHistory(type))
+        ]);
+      }
       if (tokenError) {
         showMessage(elements.accountMessage,
           'Authentication succeeded, but the session token could not be loaded. Sign out and try again.',

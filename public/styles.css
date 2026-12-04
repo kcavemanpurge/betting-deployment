@@ -429,7 +429,7 @@ body { background: #090c10; }
 .quick-pick-card > strong { min-height: 28px; font-size: 10px; line-height: 1.4; }
 .quick-pick-button { min-height: 36px; border: 1px solid #33564a; border-radius: 3px; background: #10211b; color: var(--cyan); font: 9px var(--mono); }
 .quick-pick-button:disabled { opacity: .6; cursor: not-allowed; }
-.hub-destinations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.hub-destinations { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .hub-card {
   min-height: 154px;
   padding: 14px;
@@ -829,108 +829,32 @@ body { background: #090c10; }
 }
 .top-actions { gap: clamp(7px, 1vw, 14px); }
 .top-actions .button { min-height: 34px; padding: 0 11px; font-size: 9px; white-space: nowrap; }
-.top-actions a.button, .sports-banner a.button {
+.top-actions a.button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   text-decoration: none;
 }
-.primary-nav {
-  min-height: 43px;
-  padding: 0 clamp(14px, 2vw, 30px);
-  display: flex;
-  align-items: stretch;
-  gap: 5px;
-  overflow-x: auto;
-  border-top: 1px solid #1e282f;
-  scrollbar-width: thin;
-}
-.primary-nav .nav-link {
-  min-height: 43px;
-  padding: 0 13px;
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: #a9b5b8;
-  font-size: 10px;
-  white-space: nowrap;
-}
-.primary-nav .nav-link:hover,
-.primary-nav .nav-link.active {
-  border-bottom-color: var(--cyan);
-  background: linear-gradient(180deg, transparent, #31d6a00d);
-  color: var(--text);
-}
-.primary-nav .nav-link.active { box-shadow: inset 0 -1px var(--cyan); }
 .app-layout {
   width: min(1740px, 100%);
   grid-template-columns: 205px minmax(0, 1fr) var(--rail-width);
-  gap: 18px;
-  padding-top: 18px;
+  gap: 16px;
+  padding-top: 14px;
 }
 .left-nav {
-  top: 126px;
+  top: 78px;
   min-height: 0;
+  max-height: calc(100vh - 94px);
+  overflow-y: auto;
   padding: 2px 0 12px;
-  gap: 3px;
+  gap: 4px;
 }
 .left-nav .nav-label { margin: 14px 9px 5px; }
-.filter-link {
-  width: 100%;
-  min-height: 34px;
-  padding: 7px 9px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border: 0;
-  border-left: 2px solid transparent;
-  background: transparent;
-  color: #b6c0c2;
-  cursor: pointer;
-  font-size: 9px;
-  text-align: left;
-  text-decoration: none;
-}
-.filter-link:hover:not(:disabled) {
-  border-left-color: var(--cyan);
-  background: #31d6a00c;
-  color: var(--text);
-}
-.filter-link:disabled { color: #657079; cursor: not-allowed; }
-.filter-link small { color: #69747c; font: 7px var(--mono); white-space: nowrap; }
-.sidebar-leagues, .sport-tree-links { display: grid; gap: 1px; }
-.sport-tree { margin: 2px 0 6px; }
-.sport-tree summary {
-  padding: 8px 9px;
-  color: #e4ecea;
-  cursor: pointer;
-  font-size: 9px;
-  list-style-position: inside;
-}
-.sport-tree[open] summary { color: var(--cyan); }
+.left-nav .nav-link { width: 100%; }
+.left-nav .account-nav-label { margin-top: 20px; }
 .left-nav .nav-footnote { margin: 0 8px; }
 .main-content { gap: 14px; }
-.right-rail { top: 126px; }
-.sports-banner {
-  min-height: 78px;
-  padding: 13px 15px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  border: 1px solid #35443b;
-  background:
-    radial-gradient(ellipse at 82% 10%, #31d6a01b, transparent 42%),
-    linear-gradient(110deg, #151d1a, #10151b 72%);
-}
-.sports-banner > div { display: grid; gap: 4px; }
-.sports-banner .eyebrow { margin-bottom: 0; color: var(--gold); }
-.sports-banner strong { font-size: 12px; }
-.sports-banner span { color: var(--muted); font-size: 9px; }
-.sports-banner .button { min-height: 32px; flex: 0 0 auto; font-size: 8px; }
+.right-rail { top: 78px; }
 .market-tabs {
   margin: 0 0 12px;
   display: flex;
@@ -971,7 +895,7 @@ body { background: #090c10; }
 .right-rail { max-height: calc(100vh - 142px); }
 .slip-tabs { grid-template-columns: 1fr 1fr; }
 .rail-heading { padding-bottom: 12px; }
-.hot-matches-widget { padding: 0 13px 12px; }
+.hot-matches-widget { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .hot-matches-heading {
   margin-bottom: 7px;
   display: flex;
@@ -998,8 +922,67 @@ body { background: #090c10; }
 .hot-match-league { overflow: hidden; color: var(--gold); font: 7px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .hot-match-item strong { overflow-wrap: anywhere; font-size: 8px; line-height: 1.4; }
 .rail-history-link { margin-top: 9px; display: inline-block; color: var(--cyan); font-size: 8px; text-decoration: none; }
-.my-bets-panel .module-history { margin-top: 13px; padding-top: 12px; }
-.my-bets-panel > .small-note { margin-top: -3px; }
+.ticket-history-section { margin-top: 20px; padding-top: 16px; display: grid; gap: 10px; border-top: 1px solid var(--line); }
+.ticket-history-section > .module-history-heading h3 { margin: 0; font-size: 13px; }
+.ticket-history-section .module-history { margin-top: 0; padding-top: 12px; }
+.ticket-history-section .module-history-heading h4 { margin: 0; font-size: 10px; }
+.ticket-history-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ticket-history-tabs button {
+  min-height: 31px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #0c1116;
+  color: var(--muted);
+  font: 8px var(--mono);
+}
+.ticket-history-tabs button.active,
+.ticket-history-tabs button:hover { border-color: var(--cyan); color: var(--cyan); }
+.ticket-card { overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: #0c1116; }
+.ticket-summary { padding: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.ticket-summary::-webkit-details-marker { display: none; }
+.ticket-summary::after { color: var(--muted); content: "＋"; font: 11px var(--mono); }
+.ticket-card[open] .ticket-summary::after { content: "−"; }
+.ticket-summary-identity { min-width: 0; display: grid; gap: 6px; }
+.ticket-status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ticket-type, .ticket-status { color: var(--muted); font: 7px var(--mono); letter-spacing: .05em; }
+.ticket-status { padding: 3px 5px; border: 1px solid var(--line); border-radius: 2px; }
+.ticket-status-win { border-color: #278c60; background: #1b7b4d25; color: #74e6aa; }
+.ticket-event-title { overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-summary-stats { display: grid; justify-items: end; gap: 4px; color: var(--muted); font: 7px var(--mono); white-space: nowrap; }
+.ticket-payout-win { color: #74e6aa; }
+.ticket-won { border-color: #27754f; box-shadow: inset 2px 0 #53d894; }
+.ticket-details { padding: 0 10px 10px; display: grid; gap: 6px; border-top: 1px solid var(--line); }
+.ticket-detail-event { padding-top: 9px; font-size: 9px; }
+.ticket-detail-selection { color: #d3ddd8; font-size: 9px; line-height: 1.5; }
+.ticket-detail-meta { color: var(--muted); font: 7px var(--mono); }
+.ticket-actions { margin-top: 2px; }
+.rail-ticket-card .ticket-summary { padding: 8px; }
+.rail-ticket-card .ticket-event-title { max-width: 185px; }
+.ticket-win-notice {
+  position: fixed;
+  z-index: 60;
+  top: 76px;
+  right: max(14px, calc((100vw - 1740px) / 2 + 20px));
+  max-width: min(390px, calc(100vw - 28px));
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid #3aa56d;
+  border-radius: 4px;
+  background: #0d2118f5;
+  color: #dffff0;
+  box-shadow: 0 10px 28px #0008;
+  font-size: 9px;
+}
+.ticket-win-notice[hidden] { display: none; }
+.ticket-win-notice.is-visible { animation: ticket-win-arrive 220ms ease-out, ticket-win-glow 1.2s ease-in-out 2; }
+.ticket-win-label { color: #79e7ac; font: 8px var(--mono); white-space: nowrap; }
+.ticket-win-notice > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-win-notice > span:last-child { margin-left: auto; color: #79e7ac; font: 8px var(--mono); white-space: nowrap; }
+@keyframes ticket-win-arrive { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ticket-win-glow { 50% { box-shadow: 0 0 18px #42c78055; } }
 
 @media (max-width: 1180px) {
   .app-layout { grid-template-columns: 175px minmax(0, 1fr) 280px; gap: 13px; }
@@ -1007,9 +990,7 @@ body { background: #090c10; }
 }
 @media (max-width: 960px) {
   .app-layout { grid-template-columns: minmax(0, 1fr) 290px; }
-  .topbar { flex-wrap: wrap; }
-  .top-actions { width: 100%; justify-content: flex-end; }
-  .right-rail { top: 164px; }
+  .right-rail { top: 78px; }
   .left-nav {
     position: static;
     grid-column: 1 / -1;
@@ -1022,20 +1003,14 @@ body { background: #090c10; }
     gap: 5px;
   }
   .left-nav .nav-label, .left-nav .nav-footnote { display: none; }
-  .left-nav .filter-link { width: auto; min-width: max-content; min-height: 32px; border-left: 0; border-bottom: 2px solid transparent; }
-  .left-nav .filter-link:hover:not(:disabled) { border-bottom-color: var(--cyan); }
-  .sidebar-leagues, .sport-tree-links { display: flex; gap: 3px; }
-  .sport-tree { min-width: max-content; }
-  .sport-tree summary { min-height: 32px; padding: 8px; }
-  .right-rail { top: 120px; }
+  .left-nav .nav-link { width: auto; min-width: max-content; min-height: 32px; border-left: 0; border-bottom: 2px solid transparent; }
+  .left-nav .nav-link:hover, .left-nav .nav-link.active { border-bottom-color: var(--cyan); background: transparent; }
 }
 @media (max-width: 700px) {
   .site-header { position: sticky; }
   .topbar { flex-wrap: wrap; gap: 8px; }
   .top-actions { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
   .server-clock { margin-right: auto; }
-  .primary-nav { padding-inline: 8px; }
-  .primary-nav .nav-link { min-height: 39px; padding-inline: 10px; font-size: 9px; }
   .app-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px 12px 24px; }
   .left-nav { grid-column: 1; grid-row: 1; }
   .main-content { grid-column: 1; grid-row: 2; }
@@ -1049,10 +1024,8 @@ body { background: #090c10; }
     box-shadow: none;
   }
   .slip-tabs { display: grid; }
-  .slip-content, .hot-matches-widget, .rail-footer { display: block; }
+  .slip-content, .rail-footer { display: block; }
   .rail-heading { min-height: 0; padding: 15px 14px 12px; }
-  .sports-banner { align-items: flex-start; flex-direction: column; }
-  .sports-banner .button { width: 100%; justify-content: center; }
   .hub-destinations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 460px) {
@@ -1064,8 +1037,6 @@ body { background: #090c10; }
   .server-clock strong { font-size: 8px; }
   .app-layout { padding-inline: 8px; }
   .left-nav { margin-inline: -2px; }
-  .left-nav .filter-link { padding-inline: 7px; font-size: 8px; }
-  .sports-banner { padding: 11px; }
   .market-tabs { margin-inline: -2px; }
   .market-tab { padding-inline: 8px; font-size: 7px; }
   .event-teams { gap: 6px; }
@@ -1085,8 +1056,9 @@ body { background: #090c10; }
   border-radius: 4px;
   background: #10151b;
 }
-.aviator-activity-panel .nav-label { margin: 0; }
-.aviator-activity-panel h2 { margin: 0; font-size: 13px; }
+.aviator-activity-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.aviator-activity-heading .eyebrow { margin-bottom: 4px; }
+.aviator-activity-heading h3 { margin: 0; font-size: 11px; }
 .aviator-activity-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1205,12 +1177,9 @@ body { background: #090c10; }
 .vfs-results-heading { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 
 @media (max-width: 960px) {
-  .aviator-activity-panel { width: 100%; min-width: 270px; }
-  .left-nav .aviator-activity-panel .nav-label { display: block; }
-  .left-nav.is-aviator { overflow-x: visible; }
+  .aviator-activity-panel { width: 100%; min-width: 0; }
 }
 @media (max-width: 700px) {
-  .left-nav.is-aviator { display: block; overflow: visible; }
   .aviator-activity-panel { min-width: 0; }
   .aviator-bet-panels { grid-template-columns: minmax(0, 1fr); }
   .aviator-play-layout .flight-stage { height: 280px; }

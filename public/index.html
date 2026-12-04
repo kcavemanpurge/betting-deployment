@@ -26,15 +26,6 @@
         <button id="sign-out" class="button button-outline" type="button" hidden>Sign out</button>
       </div>
     </div>
-    <nav class="primary-nav" aria-label="Primary navigation">
-      <a class="nav-link" href="#arena" data-view="arena">Home</a>
-      <a class="nav-link" href="#market-board" data-view="markets">Sports</a>
-      <a class="nav-link" href="#live-events" data-view="live">Live Betting</a>
-      <a class="nav-link" href="#virtual-football" data-view="vfs">Virtual</a>
-      <a class="nav-link" href="#aviator" data-view="aviator">Arena</a>
-      <a class="nav-link" href="#my-bets" data-view="bets">My Bets</a>
-      <a class="nav-link" href="#account" data-view="account">Account &amp; Profile</a>
-    </nav>
   </header>
 
   <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-dialog-title">
@@ -70,51 +61,19 @@
   </dialog>
 
   <div class="app-layout">
-    <aside class="left-nav" aria-label="Sports filters and Aviator activity">
-      <div class="sports-sidebar-content" data-view-membership="arena markets sports live vfs account bets">
-      <p class="nav-label">QUICK LINKS</p>
-      <a class="filter-link" href="#all-sports" data-open-view="sports">Today's matches</a>
-      <a class="filter-link" href="#market-board" data-open-view="markets">Top leagues</a>
-      <a class="filter-link" href="#live-events" data-open-view="live">Live tracker</a>
-      <p class="nav-label">POPULAR LEAGUES</p>
-      <div class="sidebar-leagues">
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-league="Premier League">Premier League</button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-league="La Liga">La Liga</button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-league="Serie A">Serie A</button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-league="Bundesliga">Bundesliga</button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-league="Ligue 1">Ligue 1</button>
-      </div>
-      <p class="nav-label">SPORTS</p>
-      <details class="sport-tree" open>
-        <summary>A–Z sports</summary>
-        <div class="sport-tree-links">
-          <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="American Football">American football</button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="Basketball">Basketball</button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="eSports" disabled>eSports <small>Not in feed</small></button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="Soccer">Soccer</button>
-          <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="Table Tennis" disabled>Table tennis <small>Not in feed</small></button>
-        <button class="filter-link" type="button" data-sidebar-view="markets" data-sidebar-sport="Tennis" disabled>Tennis <small>Not in feed</small></button>
-        </div>
-      </details>
+    <aside class="left-nav" aria-label="Main navigation">
+      <p class="nav-label">PLAY</p>
+      <a class="nav-link active" href="#arena" data-view="arena"><span>◈</span>Game Arena</a>
+      <a class="nav-link" href="#market-board" data-view="markets"><span>▤</span>Market Board</a>
+      <a class="nav-link" href="#all-sports" data-view="sports"><span>◎</span>All Sports</a>
+      <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live Events</a>
+      <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFS</small></a>
+      <p class="nav-label account-nav-label">ACCOUNT</p>
+      <a class="nav-link" href="#account" data-view="account"><span>♙</span>User Profile &amp; History</a>
       <p class="nav-footnote">Wagers are settled by the live service. Local previews are clearly labeled.</p>
-      </div>
-      <section class="aviator-activity-panel" data-view-membership="aviator" aria-labelledby="aviator-activity-title">
-        <p class="nav-label">FLIGHT ACTIVITY</p>
-        <h2 id="aviator-activity-title">Live bets</h2>
-        <div class="aviator-activity-tabs" role="tablist" aria-label="Aviator activity">
-          <button type="button" role="tab" aria-selected="true" data-aviator-activity-tab="all">All Bets</button>
-          <button type="button" role="tab" aria-selected="false" data-aviator-activity-tab="mine">My Bets</button>
-          <button type="button" role="tab" aria-selected="false" data-aviator-activity-tab="top">Top</button>
-        </div>
-        <div id="aviator-activity-list" class="aviator-activity-list" role="tabpanel"></div>
-      </section>
     </aside>
 
     <main class="main-content" id="arena">
-      <section class="sports-banner" data-view-membership="markets sports live vfs" aria-label="Featured match update">
-        <div><p class="eyebrow">MATCHDAY · LIVE SERVICE</p><strong>Follow the action across sports and virtual matchdays.</strong><span>Odds and event availability depend on the live feed.</span></div>
-        <a class="button button-primary" href="#live-events" data-open-view="live">View live events</a>
-      </section>
       <section class="home-hub" data-view-membership="arena" aria-labelledby="hub-title">
         <div class="hub-hero">
           <div>
@@ -124,33 +83,11 @@
             <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
           </div>
         </div>
-        <div class="hub-status-row" aria-label="Platform status">
-          <span><i></i><strong id="hub-live-count">0</strong> ACTIVE LIVE EVENTS</span>
-          <span><strong id="hub-market-count">0</strong> MARKETS AVAILABLE</span>
-          <span>VFS <strong id="hub-vfs-status">CONNECTING</strong></span>
+        <div class="hub-status-row" aria-label="Game Arena status">
+          <span><i></i>AVIATOR <strong>SERVER-SETTLED</strong></span>
+          <span>VIRTUAL FOOTBALL <strong id="hub-vfs-status">CONNECTING</strong></span>
         </div>
-        <section class="hub-picks" aria-labelledby="hub-picks-title">
-          <div class="hub-picks-heading">
-            <div><p class="eyebrow">FEATURED PRICES</p><h2 id="hub-picks-title">League favourites</h2></div>
-            <a href="#market-board" data-open-view="markets">All odds &amp; markets →</a>
-          </div>
-          <div id="hub-quick-picks" class="quick-picks-grid">
-            <p class="empty-state">Loading featured selections…</p>
-          </div>
-        </section>
         <div class="hub-destinations">
-          <a class="hub-card hub-card-featured" href="#market-board" data-open-view="markets">
-            <span class="hub-card-icon">▤</span><small>LIVE SERVICE</small><strong>Market Board</strong>
-            <span>View available odds and open markets.</span><b>Explore markets →</b>
-          </a>
-          <a class="hub-card" href="#all-sports" data-open-view="sports">
-            <span class="hub-card-icon">◎</span><small>MANUAL BROWSE</small><strong>Sport Events</strong>
-            <span>Filter upcoming events by sport and league.</span><b>Browse fixtures →</b>
-          </a>
-          <a class="hub-card" href="#live-events" data-open-view="live">
-            <span class="hub-card-icon">◉</span><small>IN-PLAY</small><strong>Live Events</strong>
-            <span>Follow active real-world fixtures only.</span><b>See live events →</b>
-          </a>
           <a class="hub-card" href="#aviator" data-open-view="aviator">
             <span class="hub-card-icon">✈</span><small>GAME ARENA</small><strong>Aviator Flight</strong>
             <span>Join a server-run flight round.</span><b>Enter flight arena →</b>
@@ -158,10 +95,6 @@
           <a class="hub-card" href="#virtual-football" data-open-view="vfs">
             <span class="hub-card-icon">⚽</span><small>SIMULATED EVENTS</small><strong>Virtual Football</strong>
             <span>Bet during the countdown, then follow settlement.</span><b>Open VFS matchday →</b>
-          </a>
-          <a class="hub-card" href="#account" data-open-view="account">
-            <span class="hub-card-icon">♙</span><small>ACCOUNT</small><strong>Account &amp; Balance</strong>
-            <span>Manage your profile, verification, and balance.</span><b>Open account →</b>
           </a>
         </div>
       </section>
@@ -182,6 +115,17 @@
           <div class="crash-history-heading"><strong>TOP ROUND MULTIPLIERS</strong><small>SERVER-RECORDED · LAST 10 ROUNDS</small></div>
           <div id="recent-crashes" class="recent-crashes" aria-live="polite"><span class="crash-history-empty">No completed flights yet.</span></div>
         </div>
+        <section class="aviator-activity-panel" aria-labelledby="aviator-activity-title">
+          <div class="aviator-activity-heading">
+            <div><p class="eyebrow">FLIGHT ACTIVITY</p><h3 id="aviator-activity-title">Aviator activity</h3></div>
+            <div class="aviator-activity-tabs" role="tablist" aria-label="Aviator activity">
+              <button type="button" role="tab" aria-selected="true" data-aviator-activity-tab="all">All Bets</button>
+              <button type="button" role="tab" aria-selected="false" data-aviator-activity-tab="mine">My Bets</button>
+              <button type="button" role="tab" aria-selected="false" data-aviator-activity-tab="top">Top</button>
+            </div>
+          </div>
+          <div id="aviator-activity-list" class="aviator-activity-list" role="tabpanel"></div>
+        </section>
         <div class="aviator-play-layout">
           <div class="flight-stage">
             <svg id="flight-canvas" viewBox="0 0 1000 400" role="img" aria-label="Flight multiplier trajectory">
@@ -314,6 +258,10 @@
         </div>
         <p id="live-empty" class="empty-state">No active live events are available right now.</p>
         <div id="live-events-list" class="event-list" aria-label="Active live sports events"></div>
+        <section class="hot-matches-widget" aria-labelledby="hot-matches-title">
+          <div class="hot-matches-heading"><div><p class="eyebrow">LIVE TRACKER</p><h3 id="hot-matches-title">Hottest matches</h3></div><span>TOP 10</span></div>
+          <div id="hot-matches-list" class="hot-matches-list"><p class="history-empty">Live events will appear here when available.</p></div>
+        </section>
       </section>
 
       <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
@@ -401,28 +349,8 @@
           <button type="button" role="tab" data-vfs-view="matches" aria-selected="true">Matches</button>
           <button type="button" role="tab" data-vfs-view="live" aria-selected="false">Live <span id="vfs-live-count">0</span></button>
           <button type="button" role="tab" data-vfs-view="tables" aria-selected="false">Table</button>
-          <button type="button" role="tab" data-vfs-view="bets" aria-selected="false">My Bets</button>
+          <button type="button" role="tab" data-vfs-view="account" aria-selected="false">Profile history</button>
         </div>
-      </section>
-
-      <section class="panel my-bets-panel" id="my-bets" aria-labelledby="my-bets-title" data-view-membership="bets">
-        <div class="panel-heading">
-          <div><p class="eyebrow">ACCOUNT · TICKET HISTORY</p><h2 id="my-bets-title">My Bets</h2></div>
-          <button class="button button-outline" type="button" data-refresh-my-bets>Refresh bets</button>
-        </div>
-        <p class="small-note">Your recorded Aviator, sports, and virtual football wagers appear below.</p>
-        <section class="module-history" aria-labelledby="aviator-history-title">
-          <div class="module-history-heading"><h3 id="aviator-history-title">Aviator</h3><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
-          <div id="aviator-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see Aviator wagers.</p></div>
-        </section>
-        <section class="module-history" aria-labelledby="sports-history-title">
-          <div class="module-history-heading"><h3 id="sports-history-title">Sports</h3><button class="history-refresh" type="button" data-refresh-history="FOOTBALL">Refresh</button></div>
-          <div id="sports-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see sports wagers.</p></div>
-        </section>
-        <section class="module-history" aria-labelledby="vfs-history-title">
-          <div class="module-history-heading"><h3 id="vfs-history-title">Virtual football</h3><button class="history-refresh" type="button" data-refresh-history="VFS">Refresh</button></div>
-          <div id="vfs-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see virtual football wagers.</p></div>
-        </section>
       </section>
 
       <section class="panel account-panel" id="account" aria-labelledby="account-title" data-view-membership="account">
@@ -496,10 +424,31 @@
             </table>
           </div>
         </div>
+        <section class="ticket-history-section" aria-labelledby="ticket-history-title">
+          <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · TICKET HISTORY</p><h3 id="ticket-history-title">Your tickets</h3></div><button class="history-refresh" type="button" data-refresh-my-bets>Refresh tickets</button></div>
+          <div class="ticket-history-tabs" role="group" aria-label="Filter ticket history">
+            <button type="button" data-ticket-history-filter="all" aria-pressed="true" class="active">All tickets</button>
+            <button type="button" data-ticket-history-filter="AVIATOR" aria-pressed="false">Aviator</button>
+            <button type="button" data-ticket-history-filter="FOOTBALL" aria-pressed="false">Sports</button>
+            <button type="button" data-ticket-history-filter="VFS" aria-pressed="false">Virtual Football</button>
+          </div>
+          <section class="module-history" data-ticket-history-group="AVIATOR" aria-labelledby="aviator-history-title">
+            <div class="module-history-heading"><h4 id="aviator-history-title">Aviator</h4><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
+            <div id="aviator-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see Aviator wagers.</p></div>
+          </section>
+          <section class="module-history" data-ticket-history-group="FOOTBALL" aria-labelledby="sports-history-title">
+            <div class="module-history-heading"><h4 id="sports-history-title">Sports</h4><button class="history-refresh" type="button" data-refresh-history="FOOTBALL">Refresh</button></div>
+            <div id="sports-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see sports wagers.</p></div>
+          </section>
+          <section class="module-history" data-ticket-history-group="VFS" aria-labelledby="vfs-history-title">
+            <div class="module-history-heading"><h4 id="vfs-history-title">Virtual football</h4><button class="history-refresh" type="button" data-refresh-history="VFS">Refresh</button></div>
+            <div id="vfs-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see virtual football wagers.</p></div>
+          </section>
+        </section>
       </section>
     </main>
 
-    <aside class="right-rail" aria-label="Bet slip and live tracker" data-view-membership="markets sports live vfs bets">
+    <aside class="right-rail" aria-label="Bet slip" data-view-membership="markets sports live vfs">
       <div class="rail-heading">
         <div><p class="eyebrow">YOUR WAGERS</p><h2>Bet Slip</h2></div>
         <span id="slip-selection-count" class="slip-badge">0</span>
@@ -542,17 +491,14 @@
         <p class="parlay-note">VFS accumulators support 2–10 different matches. Sportsbook tickets remain single-selection.</p>
       </div>
       <div id="my-bets-rail" class="slip-content rail-history-content" role="tabpanel" aria-labelledby="slip-tab-my-bets" hidden>
-        <div class="my-bets-heading"><strong>Recent tickets</strong><button type="button" data-open-view="bets" aria-label="Open full bet history">↗</button></div>
+        <div class="my-bets-heading"><strong>Recent tickets · This section</strong><button type="button" data-open-view="account" aria-label="Open profile and full history">↗</button></div>
         <div id="rail-bet-history-list" class="rail-history"><p class="history-empty">Sign in to see your wagers.</p></div>
-        <a class="rail-history-link" href="#my-bets" data-open-view="bets">Open full bet history</a>
+        <a class="rail-history-link" href="#account" data-open-view="account">Open Profile &amp; History</a>
       </div>
-      <section class="hot-matches-widget" aria-labelledby="hot-matches-title">
-        <div class="hot-matches-heading"><div><p class="eyebrow">LIVE TRACKER</p><h3 id="hot-matches-title">Hottest matches</h3></div><span>TOP 10</span></div>
-        <div id="hot-matches-list" class="hot-matches-list"><p class="history-empty">Live events will appear here when available.</p></div>
-      </section>
       <div class="rail-footer"><span>SECURE SERVER SETTLEMENT</span><span>UTC · <strong id="rail-clock">--:--:--</strong></span></div>
     </aside>
   </div>
+  <div id="ticket-win-notice" class="ticket-win-notice" role="status" aria-live="polite" hidden></div>
 
   <script src="/config.js"></script>
   <script type="module" src="/app.js"></script>
