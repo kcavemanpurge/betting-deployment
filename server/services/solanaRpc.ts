@@ -9,16 +9,62 @@ import {
   TOKEN_PROGRAM_ID,
   unpackAccount
 } from '@solana/spl-token';
-import { Connection, PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js';
-import type { Keypair } from '@solana/web3.js';
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  SendTransactionError,
+  Transaction,
+  TransactionInstruction
+} from '@solana/web3.js';
 
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-const TOKEN_ACCOUNT_SIZE = 165;
+const NONCE_PATTERN = /^[A-Za-z0-9:_-]{8,128}$/;
 const RPC_TIMEOUT_MS = 10_000;
+const CONFIRM_POLL_MS = 1_500;
+const CONFIRM_MAX_ATTEMPTS = 40;
+
 export const SOLANA_MAINNET_GENESIS_HASH = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+export const SOLANA_MAINNET_USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
 export const SOLANA_MEMO_PROGRAM_ID = new PublicKey(
   'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'
 );
+
+export interface BuiltUsdtTransfer {
+  transaction: Transaction;
+  blockhash: string;
+  lastValidBlockHeight: number;
+  sourceTokenAddress: PublicKey;
+  destinationTokenAddress: PublicKey;
+  destinationExists: boolean;
+  estimatedFeeLamports: number;
+  destinationRentLamports: number;
+  requiredLamports: number;
+}
+
+export interface ExecutedUsdtWithdrawal {
+  signature: string;
+  blockhash: string;
+  lastValidBlockHeight: number;
+  slot: number;
+  confirmationStatus: 'confirmed' | 'finalized';
+  sourceTokenAddress: string;
+  destinationTokenAddress: string;
+}
+
+export interface SolanaFeePayerStatus {
+  feePayerAddress: string;
+  balanceLamports: number;
+  transactionFeeLamports: number;
+  tokenAccountRentLamports: number;
+  requiredLamports: number;
+  sufficientForFeeAndTokenAccountRent: boolean;
+}
+
+interface RpcResponse<T> {
+  result?: T;
+  error?: { code: number; message: string };
+}
 
 export function decodeBase58(value: string): Uint8Array {
   if (!value || ![...value].every((character) => BASE58_ALPHABET.includes(character))) {
@@ -65,12 +111,22 @@ export function validateSolanaPublicKey(address: string): string {
   if (address.length < 32 || address.length > 44 || decodeBase58(address).length !== 32) {
     throw new DomainError('Enter a valid Solana wallet address.', 400);
   }
-  return address;
+  try {
+    return new PublicKey(address).toBase58();
+  } catch {
+    throw new DomainError('Enter a valid Solana wallet address.', 400);
+  }
 }
 
-interface RpcResponse<T> {
-  result?: T;
-  error?: { code: number; message: string };
+export function assertValidDispatchNonce(dispatchNonce: string): string {
+  const normalized = dispatchNonce.trim();
+  if (!NONCE_PATTERN.test(normalized)) {
+    throw new DomainError(
+      'Withdrawal dispatch nonce must be 8-128 alphanumeric, colon, underscore, or hyphen characters.',
+      400
+    );
+  }
+  return normalized;
 }
 
 async function rpcCall<T>(
@@ -141,28 +197,33 @@ export async function sendRawTransaction(
   });
 }
 
-export interface BuiltUsdtTransfer {
-  transaction: Transaction;
-  blockhash: string;
-  lastValidBlockHeight: number;
-}
-
 export async function buildUsdtTransferTransaction(options: {
   connection: Connection;
   feePayer: Keypair;
-  mintAddress: string;
+  mintAddress?: string;
   destinationAddress: string;
   amountTokenUnits: bigint;
   dispatchNonce: string;
 }): Promise<BuiltUsdtTransfer> {
   if (options.amountTokenUnits <= 0n || options.amountTokenUnits > (1n << 64n) - 1n) {
-    throw new Error('The USDT transfer amount is outside the supported token-unit range.');
+    throw new DomainError(
+      'The USDT transfer amount is outside the supported token-unit range.',
+      400
+    );
   }
-  if (!options.dispatchNonce.trim()) throw new Error('A withdrawal dispatch nonce is required.');
+  const nonce = assertValidDispatchNonce(options.dispatchNonce);
+  const mintAddress = validateSolanaPublicKey(options.mintAddress ?? SOLANA_MAINNET_USDT_MINT);
+  if (mintAddress !== SOLANA_MAINNET_USDT_MINT) {
+    throw new Error('The configured token mint does not match Solana Mainnet USDT.');
+  }
 
   await assertSolanaMainnet(options.connection);
-  const mint = new PublicKey(validateSolanaPublicKey(options.mintAddress));
+  const mint = new PublicKey(mintAddress);
   const destinationOwner = new PublicKey(validateSolanaPublicKey(options.destinationAddress));
+  if (destinationOwner.equals(options.feePayer.publicKey)) {
+    throw new DomainError('Destination wallet cannot match the withdrawal fee payer.', 400);
+  }
+
   const mintInfo = await getMint(options.connection, mint, 'confirmed', TOKEN_PROGRAM_ID);
   if (mintInfo.decimals !== 6) {
     throw new Error('The configured Mainnet USDT mint must use six decimals.');
@@ -233,8 +294,8 @@ export async function buildUsdtTransferTransaction(options: {
   ));
   transaction.add(new TransactionInstruction({
     programId: SOLANA_MEMO_PROGRAM_ID,
-    keys: [],
-    data: Buffer.from(`withdrawal:${options.dispatchNonce}`)
+    keys: [{ pubkey: options.feePayer.publicKey, isSigner: true, isWritable: false }],
+    data: Buffer.from(`withdrawal:${nonce}`, 'utf8')
   }));
 
   transaction.feePayer = options.feePayer.publicKey;
@@ -253,25 +314,105 @@ export async function buildUsdtTransferTransaction(options: {
     ? 0
     : await options.connection.getMinimumBalanceForRentExemption(AccountLayout.span, 'confirmed');
   const balance = await options.connection.getBalance(options.feePayer.publicKey, 'confirmed');
+  const requiredLamports = fee + destinationRent;
   if (!Number.isSafeInteger(destinationRent) || destinationRent < 0 ||
-      !Number.isSafeInteger(balance) || balance < fee + destinationRent) {
+      !Number.isSafeInteger(balance) || balance < requiredLamports) {
     throw new Error('The fee payer has insufficient SOL for this transfer and recipient account rent.');
   }
 
   return {
     transaction,
     blockhash: latestBlockhash.blockhash,
-    lastValidBlockHeight: latestBlockhash.lastValidBlockHeight
+    lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
+    sourceTokenAddress,
+    destinationTokenAddress,
+    destinationExists: Boolean(destinationInfo),
+    estimatedFeeLamports: fee,
+    destinationRentLamports: destinationRent,
+    requiredLamports
   };
 }
 
-export interface SolanaFeePayerStatus {
-  feePayerAddress: string;
-  balanceLamports: number;
-  transactionFeeLamports: number;
-  tokenAccountRentLamports: number;
-  requiredLamports: number;
-  sufficientForFeeAndTokenAccountRent: boolean;
+async function confirmTransactionWithExpiry(
+  connection: Connection,
+  signature: string,
+  lastValidBlockHeight: number
+): Promise<{ slot: number; confirmationStatus: 'confirmed' | 'finalized' }> {
+  for (let attempt = 0; attempt < CONFIRM_MAX_ATTEMPTS; attempt += 1) {
+    const [statusResp, currentHeight] = await Promise.all([
+      connection.getSignatureStatuses([signature], { searchTransactionHistory: false }),
+      connection.getBlockHeight('confirmed')
+    ]);
+    const status = statusResp.value[0];
+    if (status?.err) {
+      throw new Error(`Solana transaction ${signature} failed on-chain: ${JSON.stringify(status.err)}`);
+    }
+    if (
+      status?.confirmationStatus === 'confirmed' ||
+      status?.confirmationStatus === 'finalized'
+    ) {
+      return {
+        slot: status.slot,
+        confirmationStatus: status.confirmationStatus
+      };
+    }
+    if (currentHeight > lastValidBlockHeight) {
+      throw new Error(
+        `Solana blockhash expired before confirmation (current height ${currentHeight} > ${lastValidBlockHeight}).`
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
+  }
+  throw new Error(`Timed out waiting for Solana confirmation of signature ${signature}.`);
+}
+
+export async function executeUsdtWithdrawal(options: {
+  connection: Connection;
+  feePayer: Keypair;
+  mintAddress?: string;
+  destinationAddress: string;
+  amountTokenUnits: bigint;
+  dispatchNonce: string;
+  onBroadcast?: (signature: string) => Promise<void> | void;
+}): Promise<ExecutedUsdtWithdrawal> {
+  const built = await buildUsdtTransferTransaction(options);
+  built.transaction.sign(options.feePayer);
+  const rawBytes = built.transaction.serialize();
+
+  let signature: string;
+  try {
+    signature = await options.connection.sendRawTransaction(rawBytes, {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+      maxRetries: 3
+    });
+  } catch (err) {
+    if (err instanceof SendTransactionError) {
+      const logs = err.logs?.join(' | ') ?? err.message;
+      throw new Error(`Solana preflight/send failed: ${logs}`);
+    }
+    throw err;
+  }
+
+  if (options.onBroadcast) {
+    await options.onBroadcast(signature);
+  }
+
+  const confirmed = await confirmTransactionWithExpiry(
+    options.connection,
+    signature,
+    built.lastValidBlockHeight
+  );
+
+  return {
+    signature,
+    blockhash: built.blockhash,
+    lastValidBlockHeight: built.lastValidBlockHeight,
+    slot: confirmed.slot,
+    confirmationStatus: confirmed.confirmationStatus,
+    sourceTokenAddress: built.sourceTokenAddress.toBase58(),
+    destinationTokenAddress: built.destinationTokenAddress.toBase58()
+  };
 }
 
 export async function checkSolanaFeePayerStatus(
@@ -279,6 +420,7 @@ export async function checkSolanaFeePayerStatus(
     rpcUrl: string;
     feePayerAddress: string;
     transactionMessage: Uint8Array;
+    requiresTokenAccountRent?: boolean;
     fetchImpl?: typeof fetch;
   }
 ): Promise<SolanaFeePayerStatus> {
@@ -288,14 +430,18 @@ export async function checkSolanaFeePayerStatus(
     throw new Error('A compiled Solana transaction message is required for fee estimation.');
   }
   const fetchImpl = options.fetchImpl ?? fetch;
+  const includeRent = options.requiresTokenAccountRent ?? true;
+
   const [balance, tokenAccountRent, fee] = await Promise.all([
     rpcCall<{ value: number }>(rpcUrl, 'getBalance', [feePayerAddress, { commitment: 'confirmed' }], fetchImpl),
-    rpcCall<number>(
-      rpcUrl,
-      'getMinimumBalanceForRentExemption',
-      [TOKEN_ACCOUNT_SIZE, { commitment: 'confirmed' }],
-      fetchImpl
-    ),
+    includeRent
+      ? rpcCall<number>(
+          rpcUrl,
+          'getMinimumBalanceForRentExemption',
+          [AccountLayout.span, { commitment: 'confirmed' }],
+          fetchImpl
+        )
+      : Promise.resolve(0),
     rpcCall<number | null>(
       rpcUrl,
       'getFeeForMessage',
@@ -306,6 +452,7 @@ export async function checkSolanaFeePayerStatus(
       fetchImpl
     )
   ]);
+
   if (!Number.isSafeInteger(balance.value) || balance.value < 0 ||
       !Number.isSafeInteger(tokenAccountRent) || tokenAccountRent < 0 ||
       fee === null || !Number.isSafeInteger(fee) || fee < 0) {
