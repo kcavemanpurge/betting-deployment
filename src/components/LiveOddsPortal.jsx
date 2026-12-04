@@ -456,7 +456,6 @@ export const AviatorEngine: React.FC<AviatorEngineProps> = ({
       ctx.quadraticCurveTo(currentX * 0.55, height - 14, currentX, currentY);
       ctx.stroke();
 
-      // Upgraded larger aircraft + aim reticle
       const angle = Math.atan2(currentY - (height - 14), currentX - 16) * 0.65;
       ctx.save();
       ctx.translate(currentX, currentY);
