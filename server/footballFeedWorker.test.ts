@@ -1,10 +1,11 @@
-limport assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Pool } from 'pg';
 import {
   normalizeFootballEvent,
   normalizeFootballScore,
   supportedLeagues,
+  syncSportmonksUpcoming,
   syncFootballScores
 } from './footballFeedWorker.js';
 
@@ -208,4 +209,76 @@ test('completed provider scores trigger backend settlement for known fixtures', 
     sql.includes("SET status = 'SETTLED', home_score") &&
     values?.[1] === 2 && values?.[2] === 1
   ));
+});
+
+test('Sportmonks upcoming fixtures map market 1 and persist normalized events and odds', async () => {
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('INSERT INTO visual_football_fixtures')) {
+        return { rows: [{ fixture_id: 'fixture-sportmonks-1' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = {
+    connect: async () => client,
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      return { rows: [], rowCount: 0 };
+    }
+  } as unknown as Pool;
+  const previousToken = process.env.SPORTMONKS_API_TOKEN;
+  process.env.SPORTMONKS_API_TOKEN = 'test-token';
+
+  try {
+    const count = await syncSportmonksUpcoming(pool, async (input) => {
+      const requestUrl = new URL(String(input));
+      assert.equal(requestUrl.pathname, '/v3/football/fixtures/upcoming/markets/1');
+      assert.equal(requestUrl.searchParams.get('api_token'), 'test-token');
+      assert.equal(
+        requestUrl.searchParams.get('include'),
+        'odds.bookmaker;odds.market;participants;league'
+      );
+      return new Response(JSON.stringify({
+        data: [{
+          id: 9876,
+          starting_at: '2035-05-01 15:00:00',
+          participants: [
+            { name: 'Home FC', meta: { location: 'home' } },
+            { name: 'Away FC', meta: { location: 'away' } }
+          ],
+          league: { name: 'Premier League' },
+          odds: [
+            { market_id: 1, bookmaker_id: 10, label: '1', value: '2.15' },
+            { market_id: 1, bookmaker_id: 10, label: 'X', value: '3.20' },
+            { market_id: 1, bookmaker_id: 10, label: '2', value: '3.60' },
+            { market_id: 2, bookmaker_id: 10, label: '1', value: '99.00' }
+          ]
+        }]
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+
+    assert.equal(count, 1);
+    const eventInsert = statements.find(({ sql }) => sql.includes('INSERT INTO sports_events'));
+    assert.equal(eventInsert?.values?.[0], 'sportmonks:9876');
+    assert.equal(eventInsert?.values?.[1], 'SPORTMONKS');
+    assert.equal(eventInsert?.values?.[5], 'Home FC');
+    assert.equal(eventInsert?.values?.[6], 'Away FC');
+
+    const marketInserts = statements.filter(({ sql }) => sql.includes('INSERT INTO sports_markets'));
+    assert.equal(marketInserts.length, 3);
+    assert.deepEqual(marketInserts.map(({ values }) => values?.[3]).sort(), [
+      'AWAY', 'DRAW', 'HOME'
+    ]);
+    assert.deepEqual(marketInserts.map(({ values }) => values?.[6]).sort(), [
+      '2.1500', '3.2000', '3.6000'
+    ]);
+    assert.ok(statements.some(({ sql }) => sql === 'COMMIT'));
+  } finally {
+    if (previousToken === undefined) delete process.env.SPORTMONKS_API_TOKEN;
+    else process.env.SPORTMONKS_API_TOKEN = previousToken;
+  }
 });

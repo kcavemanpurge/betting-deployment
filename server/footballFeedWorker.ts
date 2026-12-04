@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import { fetchSportmonksUpcoming } from './adapters/sportmonksAdapter.js';
 import { parseUnits, settleFootballFixture } from './settlement.js';
 
 const eventSchema = z.object({
@@ -49,6 +50,7 @@ export const supportedLeagues = [
 
 export interface NormalizedFootballEvent {
   providerEventId: string;
+  provider: 'THE_ODDS_API' | 'SPORTMONKS';
   sport: string;
   league: string;
   homeTeam: string;
@@ -192,7 +194,8 @@ function outcomeSelection(
 export function normalizeFootballEvent(
   raw: unknown,
   league: string,
-  sport = 'Soccer'
+  sport = 'Soccer',
+  provider: NormalizedFootballEvent['provider'] = 'THE_ODDS_API'
 ): NormalizedFootballEvent | null {
   const parsed = eventSchema.safeParse(raw);
   if (!parsed.success) return null;
@@ -280,6 +283,7 @@ export function normalizeFootballEvent(
 
   return {
     providerEventId: event.id,
+    provider,
     sport,
     league,
     homeTeam: event.home_team.trim(),
@@ -390,6 +394,34 @@ async function saveEvents(pool: Pool, events: NormalizedFootballEvent[]): Promis
       );
       const fixtureId = fixtureResult.rows[0]?.fixture_id;
       if (!fixtureId) continue;
+      const eventId = event.providerEventId;
+      await client.query(
+        `INSERT INTO sports_events
+          (id, provider, provider_event_id, fixture_id, sport_key, home_team, away_team,
+           commence_time, is_live, score_home, score_away, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, NULL, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           provider = EXCLUDED.provider,
+           provider_event_id = EXCLUDED.provider_event_id,
+           fixture_id = EXCLUDED.fixture_id,
+           sport_key = EXCLUDED.sport_key,
+           home_team = EXCLUDED.home_team,
+           away_team = EXCLUDED.away_team,
+           commence_time = EXCLUDED.commence_time,
+           is_live = EXCLUDED.is_live,
+           updated_at = NOW()`,
+        [
+          eventId,
+          event.provider,
+          event.providerEventId,
+          fixtureId,
+          event.sport.toLowerCase(),
+          event.homeTeam,
+          event.awayTeam,
+          event.startsAt,
+          event.status === 'LIVE'
+        ]
+      );
       if (!event.markets.length) {
         await client.query(
           `UPDATE football_markets SET status = 'SUSPENDED', updated_at = NOW()
@@ -423,6 +455,35 @@ async function saveEvents(pool: Pool, events: NormalizedFootballEvent[]): Promis
             market.lineX10000,
             market.teamKey,
             oddsUnits.toString()
+          ]
+        );
+        const marketKey = market.marketKey === 'MATCH_RESULT'
+          ? '1x2'
+          : market.marketKey === 'TOTALS'
+            ? 'over_under'
+            : market.marketKey === 'BOTH_TEAMS_SCORE'
+              ? 'btts'
+              : null;
+        if (!marketKey) continue;
+        const normalizedMarketId = createHash('sha256')
+          .update([eventId, marketKey, market.selectionKey, market.lineX10000 ?? '', market.teamKey ?? ''].join(':'))
+          .digest('hex');
+        await client.query(
+          `INSERT INTO sports_markets
+            (id, sports_event_id, market_key, selection_key, line, team_key, odds, status, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'OPEN', NOW())
+           ON CONFLICT (id) DO UPDATE SET
+             odds = EXCLUDED.odds,
+             status = 'OPEN',
+             updated_at = NOW()`,
+          [
+            normalizedMarketId,
+            eventId,
+            marketKey,
+            market.selectionKey,
+            Number(market.lineX10000 ?? 0) / 10_000,
+            market.teamKey ?? '',
+            market.odds
           ]
         );
       }
@@ -534,6 +595,20 @@ export async function syncFootballLeague(
   return events.length;
 }
 
+export async function syncSportmonksUpcoming(
+  pool: Pool,
+  fetcher: typeof fetch = fetch
+): Promise<number> {
+  const token = process.env.SPORTMONKS_API_TOKEN?.trim();
+  if (!token) return 0;
+  const payloads = await fetchSportmonksUpcoming(fetcher, token);
+  const events = payloads
+    .map((event) => normalizeFootballEvent(event, event.league_name, 'Soccer', 'SPORTMONKS'))
+    .filter((event): event is NormalizedFootballEvent => event !== null && event.markets.length > 0);
+  await saveEvents(pool, events);
+  return events.length;
+}
+
 export async function syncFootballScores(
   pool: Pool,
   league: typeof supportedLeagues[number],
@@ -578,9 +653,10 @@ function resultsSyncIntervalMs(): number {
 }
 
 export async function runFootballFeedLoop(pool: Pool, signal?: AbortSignal): Promise<void> {
-  const apiKey = process.env.ODDS_API_KEY?.trim();
-  if (!apiKey) {
-    console.error('[FOOTBALL FEED] Ingestion is disabled because ODDS_API_KEY is not configured.');
+  const apiKey = process.env.ODDS_API_KEY?.trim() ?? '';
+  const sportmonksToken = process.env.SPORTMONKS_API_TOKEN?.trim();
+  if (!apiKey && !sportmonksToken) {
+    console.error('[FOOTBALL FEED] Ingestion is disabled because no odds provider is configured.');
     return;
   }
   const intervalMs = syncIntervalMs();
@@ -588,24 +664,38 @@ export async function runFootballFeedLoop(pool: Pool, signal?: AbortSignal): Pro
   let lastResultsSyncAt = 0;
 
   while (!signal?.aborted) {
-    const scoresSyncDue = Date.now() - lastResultsSyncAt >= resultsIntervalMs;
+    const scoresSyncDue = Boolean(apiKey) && Date.now() - lastResultsSyncAt >= resultsIntervalMs;
     let scoresSyncComplete = true;
-    for (const league of supportedLeagues) {
-      if (signal?.aborted) break;
-      try {
-        const count = await syncFootballLeague(pool, league, apiKey);
-        console.info(`[FOOTBALL FEED] Synced ${count} ${league.name} events.`);
-      } catch {
-        console.error(`[FOOTBALL FEED] Sync failed for ${league.name}; it will retry.`);
-      }
-      if (scoresSyncDue) {
+    let oddsApiCount = 0;
+    let oddsApiFailed = false;
+    if (apiKey) {
+      for (const league of supportedLeagues) {
+        if (signal?.aborted) break;
         try {
-          const count = await syncFootballScores(pool, league, apiKey);
-          console.info(`[FOOTBALL FEED] Saved ${count} ${league.name} score snapshots.`);
+          const count = await syncFootballLeague(pool, league, apiKey);
+          oddsApiCount += count;
+          console.info(`[FOOTBALL FEED] Synced ${count} ${league.name} events.`);
         } catch {
-          scoresSyncComplete = false;
-          console.error(`[FOOTBALL FEED] Score sync failed for ${league.name}; it will retry.`);
+          oddsApiFailed = true;
+          console.error(`[FOOTBALL FEED] Sync failed for ${league.name}; fallback will be tried.`);
         }
+        if (scoresSyncDue) {
+          try {
+            const count = await syncFootballScores(pool, league, apiKey);
+            console.info(`[FOOTBALL FEED] Saved ${count} ${league.name} score snapshots.`);
+          } catch {
+            scoresSyncComplete = false;
+            console.error(`[FOOTBALL FEED] Score sync failed for ${league.name}; it will retry.`);
+          }
+        }
+      }
+    }
+    if (sportmonksToken && (!oddsApiCount || oddsApiFailed)) {
+      try {
+        const count = await syncSportmonksUpcoming(pool);
+        console.info(`[FOOTBALL FEED] Synced ${count} upcoming soccer events from Sportmonks.`);
+      } catch {
+        console.error('[FOOTBALL FEED] Sportmonks fallback failed; it will retry next cycle.');
       }
     }
     if (scoresSyncDue && scoresSyncComplete) lastResultsSyncAt = Date.now();
