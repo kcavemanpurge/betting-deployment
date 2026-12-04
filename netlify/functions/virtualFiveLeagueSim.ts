@@ -15,6 +15,11 @@ export interface SimulatedMatchResult {
   sequence_index: number;
 }
 
+export interface FiveLeagueSimulationResult {
+  matches: SimulatedMatchResult[];
+  finalSeed: number;
+}
+
 function nextSeededInt(seed: number, maxExclusive: number): { value: number; nextSeed: number } {
   const nextSeed = (seed * 1664525 + 1013904223) >>> 0;
   const value = maxExclusive > 0 ? nextSeed % maxExclusive : 0;
@@ -22,10 +27,10 @@ function nextSeededInt(seed: number, maxExclusive: number): { value: number; nex
 }
 
 export function simulateFiveLeagueSequence(
-  teamsByLeague: Record<string, SimTeam[]>,
+  teamsByLeague: Record<string, SimTeam[] | undefined>,
   leagueSequence: string[],
   initialSeed = 20261128
-): { matches: SimulatedMatchResult[]; finalSeed: number } {
+): FiveLeagueSimulationResult {
   let seed = initialSeed >>> 0;
   let seqIndex = 0;
   const matches: SimulatedMatchResult[] = [];
@@ -37,6 +42,7 @@ export function simulateFiveLeagueSequence(
     for (let i = 0; i + 1 < roster.length; i += 2) {
       const home = roster[i];
       const away = roster[i + 1];
+      if (!home || !away) continue;
 
       const ratingDiff = (home.sim_rating - away.sim_rating) / 25;
       const r1 = nextSeededInt(seed, 4);
