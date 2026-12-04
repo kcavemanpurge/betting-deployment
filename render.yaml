@@ -44,6 +44,6 @@ services:
       - key: SOLANA_USDT_MINT
         value: Es9vMFrzaCERmJfrF4H2FYD4KConKY11MccE8BenwNYB
       - key: AVIATOR_GROWTH_RATE
-        value: "0.06"
+        value: "0.08"
       - key: AVIATOR_BETTING_WINDOW_MS
         value: "10000"
