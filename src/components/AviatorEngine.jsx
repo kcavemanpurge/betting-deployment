@@ -19,19 +19,75 @@ import {
 
 const EPHEMERAL_CHAT_PREFIX = 'sovereign_aviator_ephemeral_chat::';
 
-function getChatStorageKey(userId) {
-  const clean = (userId || '').trim();
+export interface AviatorSettlementRecord {
+  id: string;
+  session_id: string;
+  user_id: string;
+  wager_amount: string;
+  multiplier: string;
+  payout_amount: string;
+  status: 'SETTLED';
+  created_at: string;
+}
+
+export interface AviatorEngineProps {
+  userId?: string;
+  initialBalance?: number;
+  externalBalance?: number | null;
+  onBalanceChange?: (newBalance: number) => void;
+  onSettlementComplete?: (record: AviatorSettlementRecord) => void;
+  onOpenProfile?: () => void;
+  boostMultiplier?: number | null;
+}
+
+interface ChatMessage {
+  id: string;
+  sender: string;
+  avatarBadge: string;
+  text: string;
+  time: string;
+}
+
+type FlightPhase = 'IDLE' | 'CALM_DOWN' | 'FLYING' | 'LOCKED' | 'CRASHED';
+
+function getChatStorageKey(userId: string): string | null {
+  const clean = userId.trim();
   return clean ? `${EPHEMERAL_CHAT_PREFIX}${clean}` : null;
 }
 
-function generateCrashPoint() {
+function generateCrashPoint(): number {
   const r = Math.random();
   if (r < 0.04) return 1.0;
   const val = (100 * 0.96) / (100 * (1 - r));
   return Math.min(25.0, Number(Math.max(1.01, val).toFixed(2)));
 }
 
-export function AviatorEngine({
+async function postSettlement(payload: {
+  sessionId: string;
+  userId: string;
+  wagerAmount: number;
+  multiplier: number;
+  triggerType: string;
+}): Promise<{ settlementId?: string; timestamp?: string }> {
+  const endpoints = ['/api/settle', '/.netlify/functions/settle'];
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        return (await res.json()) as { settlementId?: string; timestamp?: string };
+      }
+    } catch {
+      // Try next endpoint or fall back to local settlement
+    }
+  }
+  return {};
+}
+
+export const AviatorEngine: React.FC<AviatorEngineProps> = ({
   userId = '',
   initialBalance = 0,
   externalBalance,
@@ -39,34 +95,33 @@ export function AviatorEngine({
   onSettlementComplete,
   onOpenProfile,
   boostMultiplier = null,
-}) {
-  const [balance, setBalance] = useState(externalBalance ?? initialBalance);
+}) => {
+  const [balance, setBalance] = useState<number>(externalBalance ?? initialBalance);
 
-  const [wagerStake, setWagerStake] = useState(10.0);
-  const [targetOdds, setTargetOdds] = useState(2.0);
-  const [autoLoop, setAutoLoop] = useState(false);
-  const [accaBoostActive, setAccaBoostActive] = useState(false);
+  const [wagerStake, setWagerStake] = useState<number>(10.0);
+  const [targetOdds, setTargetOdds] = useState<number>(2.0);
+  const [autoLoop, setAutoLoop] = useState<boolean>(false);
+  const [accaBoostActive, setAccaBoostActive] = useState<boolean>(false);
 
   const countdownDuration = 10;
-  const [calmDownRemaining, setCalmDownRemaining] = useState(null);
-  const [isBettingUnlocked, setIsBettingUnlocked] = useState(true);
-  const [flightPhase, setFlightPhase] = useState('IDLE');
+  const [calmDownRemaining, setCalmDownRemaining] = useState<number | null>(null);
+  const [isBettingUnlocked, setIsBettingUnlocked] = useState<boolean>(true);
+  const [flightPhase, setFlightPhase] = useState<FlightPhase>('IDLE');
 
-  const [multiplier, setMultiplier] = useState(1.0);
-  const [isRunning, setIsRunning] = useState(false);
-  const [settlementLog, setSettlementLog] = useState('');
+  const [multiplier, setMultiplier] = useState<number>(1.0);
+  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [settlementLog, setSettlementLog] = useState<string>('');
 
-  // Ephemeral avatar session chat (no history when no user; deleted on exit)
-  const cleanUserId = (userId || '').trim();
+  const cleanUserId = userId.trim();
   const hasActiveUser = Boolean(cleanUserId);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [chatMessages, setChatMessages] = useState([]);
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [chatInput, setChatInput] = useState<string>('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
-  const hasSettledRef = useRef(false);
-  const crashPointRef = useRef(2.0);
-  const canvasRef = useRef(null);
-  const countdownIntervalRef = useRef(null);
+  const hasSettledRef = useRef<boolean>(false);
+  const crashPointRef = useRef<number>(2.0);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (externalBalance !== undefined && externalBalance !== null) {
@@ -81,7 +136,6 @@ export function AviatorEngine({
     }
   }, [boostMultiplier]);
 
-  // Load session chat only if a userId is present; never keep history without a user
   useEffect(() => {
     const key = getChatStorageKey(cleanUserId);
     if (!key) {
@@ -90,7 +144,7 @@ export function AviatorEngine({
     }
     try {
       const saved = sessionStorage.getItem(key);
-      setChatMessages(saved ? JSON.parse(saved) : []);
+      setChatMessages(saved ? (JSON.parse(saved) as ChatMessage[]) : []);
     } catch {
       setChatMessages([]);
     }
@@ -118,7 +172,6 @@ export function AviatorEngine({
     }
   }, [cleanUserId]);
 
-  // Wipe chat history when user exits/unmounts or closes the terminal
   useEffect(() => {
     const key = getChatStorageKey(cleanUserId);
     if (!key) return;
@@ -140,7 +193,7 @@ export function AviatorEngine({
     };
   }, [cleanUserId]);
 
-  const handleSendChat = (e) => {
+  const handleSendChat = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!hasActiveUser) return;
     const trimmed = chatInput.trim();
@@ -160,22 +213,26 @@ export function AviatorEngine({
   };
 
   const updateBalance = useCallback(
-    (newBal) => {
+    (newBal: number) => {
       const clamped = Number(Math.max(0, newBal).toFixed(2));
       setBalance(clamped);
-      if (onBalanceChange) {
-        onBalanceChange(clamped);
-      }
+      onBalanceChange?.(clamped);
     },
     [onBalanceChange]
   );
 
   const clearCountdownTimer = useCallback(() => {
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
+    if (countdownIntervalRef.current !== null) {
+      window.clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    return () => {
+      clearCountdownTimer();
+    };
+  }, [clearCountdownTimer]);
 
   const launchFlight = useCallback(() => {
     if (balance < wagerStake) {
@@ -203,25 +260,24 @@ export function AviatorEngine({
   }, [balance, wagerStake, clearCountdownTimer, updateBalance]);
 
   const startCalmDownCountdown = useCallback(
-    (durationOverride = null) => {
+    (durationOverride: number | null = null) => {
       clearCountdownTimer();
-      const duration = durationOverride || countdownDuration;
+      const duration = durationOverride ?? countdownDuration;
       setCalmDownRemaining(duration);
       setFlightPhase('CALM_DOWN');
       setIsBettingUnlocked(true);
       sound.playCountdownTick(duration);
 
       let count = duration;
-      countdownIntervalRef.current = setInterval(() => {
+      countdownIntervalRef.current = window.setInterval(() => {
         count -= 1;
         if (count > 0) {
           setCalmDownRemaining(count);
           sound.playCountdownTick(count);
         } else {
-          clearInterval(countdownIntervalRef.current);
-          countdownIntervalRef.current = null;
+          clearCountdownTimer();
           setCalmDownRemaining(0);
-          setTimeout(() => {
+          window.setTimeout(() => {
             launchFlight();
           }, 150);
         }
@@ -238,53 +294,40 @@ export function AviatorEngine({
   }, [clearCountdownTimer]);
 
   const executeSettlement = useCallback(
-    async (finalMult, triggerType) => {
+    async (finalMult: number, triggerType: string) => {
       const sessionId = `aviator_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
       const payout = Number((wagerStake * finalMult).toFixed(2));
       setFlightPhase('LOCKED');
       sound.playCashout();
 
-      let settlementId = sessionId;
-      let timestamp = new Date().toISOString();
+      const data = await postSettlement({
+        sessionId,
+        userId: cleanUserId,
+        wagerAmount: wagerStake,
+        multiplier: finalMult,
+        triggerType,
+      });
 
-      try {
-        const res = await fetch('/.netlify/functions/settle', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId,
-            userId: cleanUserId,
-            wagerAmount: wagerStake,
-            multiplier: finalMult,
-            triggerType,
-          }),
-        });
-        const data = await res.json();
-        if (data.settlementId) settlementId = data.settlementId;
-        if (data.timestamp) timestamp = data.timestamp;
-      } catch {
-        // Keep local balance update synced when offline
-      }
+      const settlementId = data.settlementId ?? sessionId;
+      const timestamp = data.timestamp ?? new Date().toISOString();
 
       const settledBal = Number((balance + payout).toFixed(2));
       updateBalance(settledBal);
       setSettlementLog(`[${triggerType}] SETTLED: +$${payout.toFixed(2)} @ ${finalMult.toFixed(2)}x`);
 
-      if (onSettlementComplete) {
-        onSettlementComplete({
-          id: settlementId,
-          session_id: sessionId,
-          user_id: cleanUserId,
-          wager_amount: wagerStake.toFixed(2),
-          multiplier: finalMult.toFixed(2),
-          payout_amount: payout.toFixed(2),
-          status: 'SETTLED',
-          created_at: timestamp,
-        });
-      }
+      onSettlementComplete?.({
+        id: settlementId,
+        session_id: sessionId,
+        user_id: cleanUserId,
+        wager_amount: wagerStake.toFixed(2),
+        multiplier: finalMult.toFixed(2),
+        payout_amount: payout.toFixed(2),
+        status: 'SETTLED',
+        created_at: timestamp,
+      });
 
       if (autoLoop) {
-        setTimeout(() => {
+        window.setTimeout(() => {
           startCalmDownCountdown();
         }, 1200);
       } else {
@@ -295,7 +338,7 @@ export function AviatorEngine({
   );
 
   useEffect(() => {
-    let animationId;
+    let animationId = 0;
     let currentMult = 1.0;
 
     if (isRunning) {
@@ -313,7 +356,7 @@ export function AviatorEngine({
         if (formattedMult >= targetOdds && !hasSettledRef.current) {
           hasSettledRef.current = true;
           setIsRunning(false);
-          executeSettlement(formattedMult, 'AUTO-LOCK HIT');
+          void executeSettlement(formattedMult, 'AUTO-LOCK HIT');
           return;
         }
 
@@ -325,7 +368,7 @@ export function AviatorEngine({
           setSettlementLog(`CRASHED @ ${crashPointRef.current.toFixed(2)}x`);
 
           if (autoLoop) {
-            setTimeout(() => {
+            window.setTimeout(() => {
               startCalmDownCountdown();
             }, 1200);
           } else {
@@ -334,24 +377,23 @@ export function AviatorEngine({
           return;
         }
 
-        animationId = requestAnimationFrame(tick);
+        animationId = window.requestAnimationFrame(tick);
       };
 
-      animationId = requestAnimationFrame(tick);
+      animationId = window.requestAnimationFrame(tick);
     }
 
     return () => {
-      cancelAnimationFrame(animationId);
-      clearCountdownTimer();
+      if (animationId) window.cancelAnimationFrame(animationId);
     };
-  }, [isRunning, targetOdds, autoLoop, executeSettlement, startCalmDownCountdown, clearCountdownTimer]);
+  }, [isRunning, targetOdds, autoLoop, executeSettlement, startCalmDownCountdown]);
 
-  // Sovereign dark/lime/gold vector plane + aim spot rendering
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    let animId;
+    if (!ctx) return;
+    let animId = 0;
 
     const render = () => {
       const width = canvas.width;
@@ -359,7 +401,6 @@ export function AviatorEngine({
 
       ctx.clearRect(0, 0, width, height);
 
-      // Subtle Sovereign grid lines
       ctx.strokeStyle = 'rgba(163, 230, 53, 0.07)';
       ctx.lineWidth = 1;
       for (let gx = 40; gx < width; gx += 60) {
@@ -408,7 +449,6 @@ export function AviatorEngine({
       ctx.closePath();
       ctx.fill();
 
-      // Trajectory curve
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -416,57 +456,96 @@ export function AviatorEngine({
       ctx.quadraticCurveTo(currentX * 0.55, height - 14, currentX, currentY);
       ctx.stroke();
 
-      // Aim reticle + directional vector nose at tip
+      // Upgraded larger aircraft + aim reticle
       const angle = Math.atan2(currentY - (height - 14), currentX - 16) * 0.65;
       ctx.save();
       ctx.translate(currentX, currentY);
 
-      // Aim ring
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.arc(0, 0, 18, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Aim crosshairs
       ctx.beginPath();
-      ctx.moveTo(-15, 0);
-      ctx.lineTo(-7, 0);
-      ctx.moveTo(7, 0);
-      ctx.lineTo(15, 0);
-      ctx.moveTo(0, -15);
-      ctx.lineTo(0, -7);
-      ctx.moveTo(0, 7);
-      ctx.lineTo(0, 15);
+      ctx.moveTo(-24, 0);
+      ctx.lineTo(-14, 0);
+      ctx.moveTo(14, 0);
+      ctx.lineTo(24, 0);
+      ctx.moveTo(0, -24);
+      ctx.lineTo(0, -14);
+      ctx.moveTo(0, 14);
+      ctx.lineTo(0, 24);
       ctx.stroke();
 
-      // Plane / vector chevron at aim point
       ctx.rotate(angle);
+
+      if (isRunning || flightPhase === 'FLYING') {
+        const flicker = 14 + Math.sin(performance.now() * 0.035) * 4;
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.moveTo(-18, 0);
+        ctx.lineTo(-18 - flicker, -4.5);
+        ctx.lineTo(-18 - flicker * 1.35, 0);
+        ctx.lineTo(-18 - flicker, 4.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#14261b';
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(18, 0);
+      ctx.lineTo(-10, -17);
+      ctx.lineTo(-18, -15);
+      ctx.lineTo(-12, 0);
+      ctx.lineTo(-18, 15);
+      ctx.lineTo(-10, 17);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-11, -3);
+      ctx.lineTo(-20, -10);
+      ctx.lineTo(-22, -7);
+      ctx.lineTo(-15, 0);
+      ctx.lineTo(-22, 7);
+      ctx.lineTo(-20, 10);
+      ctx.lineTo(-11, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
       ctx.fillStyle = strokeColor;
       ctx.beginPath();
-      ctx.moveTo(9, 0);
-      ctx.lineTo(-5, -5);
-      ctx.lineTo(-2, 0);
-      ctx.lineTo(-5, 5);
-      ctx.closePath();
+      ctx.ellipse(-1, 0, 17, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ecfccb';
+      ctx.beginPath();
+      ctx.ellipse(5, 0, 6, 2, 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.restore();
 
       if (isRunning) {
-        animId = requestAnimationFrame(render);
+        animId = window.requestAnimationFrame(render);
       }
     };
 
     render();
-    return () => cancelAnimationFrame(animId);
+    return () => {
+      if (animId) window.cancelAnimationFrame(animId);
+    };
   }, [isRunning, multiplier, flightPhase]);
 
   const handleInstantAutoSettle = () => {
     if (isRunning && !hasSettledRef.current) {
       hasSettledRef.current = true;
       setIsRunning(false);
-      executeSettlement(multiplier, 'INSTANT AUTO-SETTLE');
+      void executeSettlement(multiplier, 'INSTANT AUTO-SETTLE');
     }
   };
 
@@ -496,7 +575,6 @@ export function AviatorEngine({
         </div>
       </div>
 
-      {/* Ephemeral Avatar Session Chat (Zero history without user; wiped on exit) */}
       {chatOpen && (
         <div className="mb-4 p-3.5 rounded-lg bg-[#0b130e] border border-lime-500/25 space-y-3">
           <div className="flex items-center justify-between border-b border-lime-500/15 pb-2">
@@ -657,7 +735,7 @@ export function AviatorEngine({
 
         {isRunning && (
           <div className="absolute top-3 left-3 text-xs text-lime-300 animate-pulse flex items-center gap-1.5 z-10 bg-[#070c09]/85 px-2.5 py-1 rounded border border-lime-400/30">
-            <span className="w-2 h-2 rounded-full bg-lime-400 animate-ping"></span>
+            <span className="w-2 h-2 rounded-full bg-lime-400 animate-ping" />
             AIM LOCK ACTIVE
           </div>
         )}
@@ -678,7 +756,9 @@ export function AviatorEngine({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
         <div>
           <div className="flex justify-between items-center mb-1">
-            <label className="text-xs text-lime-200/70 font-bold">AUTO-LOCK ODDS</label>
+            <label htmlFor="aviator-target-odds" className="text-xs text-lime-200/70 font-bold">
+              AUTO-LOCK ODDS
+            </label>
             <div className="flex gap-1">
               {[1.5, 2.0, 3.0, 5.0].map((odds) => (
                 <button
@@ -698,6 +778,7 @@ export function AviatorEngine({
             </div>
           </div>
           <input
+            id="aviator-target-odds"
             type="number"
             step="0.10"
             min="1.05"
@@ -709,8 +790,11 @@ export function AviatorEngine({
         </div>
 
         <div>
-          <label className="text-xs text-lime-200/70 block mb-1 font-bold">WAGER STAKE</label>
+          <label htmlFor="aviator-wager-stake" className="text-xs text-lime-200/70 block mb-1 font-bold">
+            WAGER STAKE
+          </label>
           <input
+            id="aviator-wager-stake"
             type="number"
             min="1"
             value={wagerStake}
@@ -835,4 +919,6 @@ export function AviatorEngine({
       </div>
     </div>
   );
-}
+};
+
+export default AviatorEngine;
