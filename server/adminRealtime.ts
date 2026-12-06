@@ -102,6 +102,7 @@ export class AdminRealtime {
               uid: claims.uid,
               email: claims.email,
               emailVerified: claims.email_verified,
+              phoneNumber: claims.phone_number,
               signInProvider: claims.firebase?.sign_in_provider
             })) {
           throw new Error('Admin claim missing.');

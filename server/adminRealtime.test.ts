@@ -12,6 +12,7 @@ function decodedToken(admin: boolean): DecodedIdToken {
     uid: admin ? 'admin-1' : 'user-1',
     email: 'operator@example.test',
     email_verified: true,
+    phone_number: '+15555550123',
     admin,
     exp: 999_999_999,
     iat: 1,

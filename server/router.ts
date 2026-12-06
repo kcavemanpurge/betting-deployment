@@ -181,9 +181,10 @@ function authenticate(verifyToken: TokenVerifier, optional = false, adminOnly = 
         uid: claims.uid,
         email: claims.email,
         emailVerified: claims.email_verified,
+        phoneNumber: claims.phone_number,
         signInProvider: claims.firebase?.sign_in_provider
       })) {
-        throw new DomainError('Use a verified Google or email/password account to continue.', 403);
+        throw new DomainError('Use a Google or email/password account with verified email and phone to continue.', 403);
       }
       const identity = {
         uid: claims.uid,

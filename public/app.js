@@ -28,6 +28,8 @@ let kycStatus = 'NOT_SUBMITTED';
 let accountProfile = null;
 let accountLoadedUid = null;
 let accountSignupRequested = false;
+let phoneConfirmationResult = null;
+let phoneRecaptchaVerifier = null;
 let profileSaving = false;
 let kycSubmitting = false;
 let authRequestInProgress = false;
@@ -245,8 +247,10 @@ const elements = {
   authEmail: byId('auth-email'),
   authPassword: byId('auth-password'),
   authEmailSubmit: byId('auth-email-submit'),
+  authModeTabs: byId('auth-mode-tabs'),
   authPasswordReset: byId('auth-password-reset'),
   authVerificationActions: byId('auth-verification-actions'),
+  authDivider: byId('auth-divider'),
   authResendVerification: byId('auth-resend-verification'),
   authConfirmVerification: byId('auth-confirm-verification'),
   authGoogle: byId('auth-google'),
@@ -255,6 +259,13 @@ const elements = {
 
 function createPracticePlayers() {
   const formations = [
+  authPhoneVerification: byId('auth-phone-verification'),
+  authPhoneNumber: byId('auth-phone-number'),
+  authPhoneCodeLabel: byId('auth-phone-code-label'),
+  authPhoneCode: byId('auth-phone-code'),
+  authPhoneSendCode: byId('auth-phone-send-code'),
+  authPhoneConfirm: byId('auth-phone-confirm'),
+  authRecaptchaContainer: byId('auth-recaptcha-container'),
     { side: 'home', direction: 1, positions: [
       [80, 280], [210, 100], [210, 220], [210, 340], [210, 460],
       [390, 150], [400, 280], [390, 410], [570, 150], [585, 280], [570, 410]
@@ -3113,13 +3124,12 @@ async function startGoogleSignIn(isAccountCreation = false) {
     const credential = await signInWithPopup(auth, new GoogleAuthProvider());
     if (credential.user.emailVerified &&
         credential.user.providerData.some((provider) => provider.providerId === 'google.com')) {
-      authToken = await credential.user.getIdToken();
-      elements.profileStatus.textContent = credential.user.email ?? 'Verified account';
-      if (isAccountCreation) setActiveView('account');
-      showMessage(elements.accountMessage, 'Google account connected. Loading your account…');
-      elements.authDialog.close();
-      await refreshState();
-      await refreshAccountProfile(true);
+      if (credential.user.phoneNumber) {
+        elements.authDialog.close();
+      } else {
+        showMessage(elements.authDialogMessage,
+          'Google verified your email. Verify your mobile number by SMS to unlock account features.');
+      }
     } else {
       showMessage(elements.authDialogMessage, 'Use a verified Google account to finish sign-in.', 'error');
     }
@@ -3155,6 +3165,9 @@ elements.authEmailForm.addEventListener('submit', async (event) => {
   const email = elements.authEmail.value.trim();
   const password = elements.authPassword.value;
   const mode = authDialogMode;
+    if (mode === 'phone') {
+      return explain('SMS phone verification is not enabled in Firebase Authentication for this project.');
+    }
   authRequestInProgress = true;
   elements.authEmailSubmit.disabled = true;
   elements.authGoogle.disabled = true;
@@ -3167,11 +3180,30 @@ elements.authEmailForm.addEventListener('submit', async (event) => {
     } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
     if (mode === 'signup') {
       const credential = await createUserWithEmailAndPassword(auth, email, password);
+  if (mode === 'phone' && code === 'auth/captcha-check-failed') {
+    return explain('Firebase could not verify the reCAPTCHA challenge. Refresh the page and request a new SMS code.');
+  }
       await sendEmailVerification(credential.user);
       elements.authEmailForm.reset();
       setAuthDialogMode('login');
       showMessage(elements.authDialogMessage, 'Account created. Check your email and verify it before using account features.');
       return;
+  if (mode === 'phone' && code === 'auth/invalid-phone-number') {
+    return explain('Enter a valid phone number in international format, including its country code.');
+  }
+  if (mode === 'phone' && code === 'auth/invalid-verification-code') {
+    return explain('That SMS code is incorrect. Check the message and try again.');
+  }
+  if (mode === 'phone' && code === 'auth/code-expired') {
+    return explain('That SMS code expired. Send a new code and try again.');
+  }
+  if (mode === 'phone' && (code === 'auth/credential-already-in-use' ||
+      code === 'auth/phone-number-already-exists')) {
+    return explain('That phone number is linked to another account. Sign in to its existing account; accounts cannot be merged automatically.');
+  }
+  if (mode === 'phone' && (code === 'auth/quota-exceeded' || code === 'auth/too-many-requests')) {
+    return explain('Firebase temporarily limited SMS verification. Wait before requesting another code.');
+  }
     }
 
     const credential = await signInWithEmailAndPassword(auth, email, password);
@@ -3266,6 +3298,11 @@ elements.authConfirmVerification.addEventListener('click', async () => {
 });
 
 elements.signOut.addEventListener('click', async () => {
+    if (!credential.user.phoneNumber) {
+      showMessage(elements.authDialogMessage,
+        'Email verified. Verify your mobile number by SMS before using account features.');
+      return;
+    }
   if (!auth) return;
   try {
     const { signOut } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
@@ -3298,14 +3335,108 @@ async function initializeFirebaseAuth() {
       elements.signOut.hidden = !user;
       elements.signIn.disabled = !auth;
       elements.createAccount.disabled = !auth;
-      const verifiedAccount = Boolean(
-        user?.emailVerified && user.providerData.some((provider) =>
-          provider.providerId === 'google.com' || provider.providerId === 'password'
-        )
+      const hasSupportedProvider = Boolean(user?.providerData.some((provider) =>
+        provider.providerId === 'google.com' || provider.providerId === 'password'
+      ));
+      const emailVerificationRequired = Boolean(
+        user && !user.emailVerified &&
+        user.providerData.some((provider) => provider.providerId === 'password')
       );
-      elements.authVerificationActions.hidden = !user || verifiedAccount ||
-        !user.providerData.some((provider) => provider.providerId === 'password');
+      const verifiedEmailAccount = Boolean(user?.emailVerified && hasSupportedProvider);
+      const phoneVerificationRequired = Boolean(verifiedEmailAccount && !user.phoneNumber);
+      const verificationRequired = emailVerificationRequired || phoneVerificationRequired;
+      const verifiedAccount = Boolean(verifiedEmailAccount && user.phoneNumber);
+      elements.authVerificationActions.hidden = !emailVerificationRequired;
+      elements.authPhoneVerification.hidden = !phoneVerificationRequired;
+      elements.authModeTabs.hidden = verificationRequired;
+      elements.authEmailForm.hidden = verificationRequired;
+      elements.authPasswordReset.hidden = verificationRequired;
+      elements.authDivider.hidden = verificationRequired;
+      elements.authGoogle.hidden = verificationRequired;
+      if (phoneVerificationRequired) {
+        elements.authDialogTitle.textContent = 'Verify your phone';
+        if (!elements.authDialog.open) elements.authDialog.showModal();
+      } else if (emailVerificationRequired) {
+        elements.authDialogTitle.textContent = 'Verify your email';
+        if (!elements.authDialog.open) elements.authDialog.showModal();
+      }
       let tokenError = null;
+elements.authPhoneSendCode.addEventListener('click', async () => {
+  const user = auth?.currentUser;
+  if (!user || !user.emailVerified || user.phoneNumber || authRequestInProgress) return;
+  const phoneNumber = elements.authPhoneNumber.value.trim();
+  if (!/^\+[1-9]\d{7,14}$/.test(phoneNumber)) {
+    showMessage(elements.authDialogMessage,
+      'Enter a valid phone number in international format, including its country code.', 'error');
+    return;
+  }
+  authRequestInProgress = true;
+  elements.authPhoneSendCode.disabled = true;
+  try {
+    const { RecaptchaVerifier, linkWithPhoneNumber } = await import(
+      'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js'
+    );
+    phoneRecaptchaVerifier?.clear();
+    phoneRecaptchaVerifier = new RecaptchaVerifier(auth, elements.authRecaptchaContainer, {
+      size: 'invisible'
+    });
+    phoneConfirmationResult = await linkWithPhoneNumber(user, phoneNumber, phoneRecaptchaVerifier);
+    elements.authPhoneCode.hidden = false;
+    elements.authPhoneCodeLabel.hidden = false;
+    elements.authPhoneConfirm.hidden = false;
+    elements.authPhoneCode.focus();
+    showMessage(elements.authDialogMessage, 'SMS code sent. Enter the code to verify your mobile number.');
+  } catch (error) {
+    console.error('[AUTH] SMS verification code request failed.', error);
+    phoneConfirmationResult = null;
+    phoneRecaptchaVerifier?.clear();
+    phoneRecaptchaVerifier = null;
+    showMessage(elements.authDialogMessage, firebaseAuthErrorMessage(error, 'phone'), 'error');
+  } finally {
+    authRequestInProgress = false;
+    elements.authPhoneSendCode.disabled = false;
+  }
+});
+
+elements.authPhoneConfirm.addEventListener('click', async () => {
+  if (!phoneConfirmationResult || authRequestInProgress) return;
+  const code = elements.authPhoneCode.value.trim();
+  if (!/^\d{6}$/.test(code)) {
+    showMessage(elements.authDialogMessage, 'Enter the six-digit code from the SMS.', 'error');
+    return;
+  }
+  authRequestInProgress = true;
+  elements.authPhoneConfirm.disabled = true;
+  try {
+    const credential = await phoneConfirmationResult.confirm(code);
+    const user = credential.user;
+    await user.reload();
+    if (!user.phoneNumber) {
+      throw new Error('Firebase did not return a verified phone number for this account.');
+    }
+    authToken = await user.getIdToken(true);
+    phoneConfirmationResult = null;
+    phoneRecaptchaVerifier?.clear();
+    phoneRecaptchaVerifier = null;
+    elements.authPhoneVerification.hidden = true;
+    elements.authDialog.close();
+    if (accountSignupRequested) {
+      accountSignupRequested = false;
+      setActiveView('account');
+    }
+    showMessage(elements.accountMessage, 'Phone verified. Loading your account…');
+    await refreshState();
+    await refreshAccountProfile(true);
+  } catch (error) {
+    console.error('[AUTH] SMS verification failed.', error);
+    showMessage(elements.authDialogMessage,
+      error?.code ? firebaseAuthErrorMessage(error, 'phone') : error.message, 'error');
+  } finally {
+    authRequestInProgress = false;
+    elements.authPhoneConfirm.disabled = false;
+  }
+});
+
       try {
         authToken = verifiedAccount ? await user.getIdToken() : null;
       } catch (error) {
@@ -3315,7 +3446,9 @@ async function initializeFirebaseAuth() {
       }
       elements.profileStatus.textContent = verifiedAccount
         ? user.email ?? 'Verified account'
-        : user ? 'Unverified sign-in' : 'Guest';
+        : phoneVerificationRequired ? 'SMS verification required'
+          : emailVerificationRequired ? 'Email verification required'
+            : user ? 'Verification required' : 'Guest';
       elements.vfsSignIn.hidden = Boolean(authToken);
       if (!user) {
         selectedMarket = null;
@@ -3337,6 +3470,19 @@ async function initializeFirebaseAuth() {
         elements.kycCountry.value = '';
         elements.kycDocument.value = '';
         elements.footballStake.value = '';
+    if (!user.phoneNumber) {
+      elements.authVerificationActions.hidden = true;
+      elements.authPhoneVerification.hidden = false;
+      elements.authModeTabs.hidden = true;
+      elements.authEmailForm.hidden = true;
+      elements.authPasswordReset.hidden = true;
+      elements.authDivider.hidden = true;
+      elements.authGoogle.hidden = true;
+      elements.authDialogTitle.textContent = 'Verify your phone';
+      showMessage(elements.authDialogMessage,
+        'Email verified. Verify your mobile number by SMS before using account features.');
+      return;
+    }
         elements.vfsStake.value = '';
         elements.aviatorStake.value = '';
         elements.autoCashout.value = '';
@@ -3362,9 +3508,13 @@ async function initializeFirebaseAuth() {
         elements.accountMessage,
         verifiedAccount
           ? 'Loading your account…'
-          : user
-            ? 'Verify your email address to unlock wagering and your promo balance.'
-            : 'Sign in to view your account.'
+          : phoneVerificationRequired
+            ? 'Verify your mobile number by SMS to unlock your account.'
+            : emailVerificationRequired
+              ? 'Verify your email address to unlock wagering and your promo balance.'
+              : user
+                ? 'Use a supported verified account to unlock account features.'
+                : 'Sign in to view your account.'
       );
       await refreshState();
       if (activeView === 'on-demand') await refreshOnDemandFootball();
@@ -3430,3 +3580,11 @@ function animatePractice(timestamp) {
   window.requestAnimationFrame(animatePractice);
 }
 window.requestAnimationFrame(animatePractice);
+        phoneConfirmationResult = null;
+        phoneRecaptchaVerifier?.clear();
+        phoneRecaptchaVerifier = null;
+        elements.authPhoneNumber.value = '';
+        elements.authPhoneCode.value = '';
+        elements.authPhoneCode.hidden = true;
+        elements.authPhoneCodeLabel.hidden = true;
+        elements.authPhoneConfirm.hidden = true;

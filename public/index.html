@@ -37,7 +37,7 @@
         </div>
         <button id="auth-dialog-close" class="button button-outline" type="button" aria-label="Close sign-in dialog">Close</button>
       </div>
-      <div class="auth-mode-tabs" role="tablist" aria-label="Account action">
+      <div id="auth-mode-tabs" class="auth-mode-tabs" role="tablist" aria-label="Account action">
         <button id="auth-mode-login" class="button button-primary" type="button" role="tab" aria-selected="true">Log in</button>
         <button id="auth-mode-signup" class="button button-outline" type="button" role="tab" aria-selected="false">Create account</button>
       </div>
@@ -54,7 +54,20 @@
         <button id="auth-resend-verification" class="button button-outline" type="button">Resend verification email</button>
         <button id="auth-confirm-verification" class="button button-outline" type="button">I've verified my email</button>
       </div>
-      <p class="auth-divider"><span>OR</span></p>
+      <div id="auth-phone-verification" class="auth-phone-verification" hidden>
+        <p>Google confirms your email. Verify your mobile number by SMS before account features are unlocked.</p>
+        <label for="auth-phone-number">Mobile number (international format)</label>
+        <input id="auth-phone-number" type="tel" autocomplete="tel" inputmode="tel"
+          placeholder="+972501234567" aria-describedby="auth-phone-help">
+        <small id="auth-phone-help">Include the country calling code, for example +972.</small>
+        <button id="auth-phone-send-code" class="button button-outline" type="button">Send SMS code</button>
+        <label id="auth-phone-code-label" for="auth-phone-code" hidden>SMS verification code</label>
+        <input id="auth-phone-code" type="text" inputmode="numeric" autocomplete="one-time-code"
+          maxlength="6" pattern="[0-9]{6}" aria-label="SMS verification code" hidden>
+        <button id="auth-phone-confirm" class="button button-primary" type="button" hidden>Verify SMS code</button>
+        <div id="auth-recaptcha-container"></div>
+      </div>
+      <p id="auth-divider" class="auth-divider"><span>OR</span></p>
       <button id="auth-google" class="button button-outline auth-google-button" type="button">Continue with Google</button>
       <p id="auth-dialog-message" class="auth-dialog-message" role="status" aria-live="polite"></p>
     </div>
