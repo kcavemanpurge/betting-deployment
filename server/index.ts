@@ -157,26 +157,18 @@ async function main(): Promise<void> {
   const solanaWithdrawalWorker = runSolanaWithdrawalLoop(pool, workerShutdown.signal);
   void worker.catch((error: unknown) => {
     console.error('[AVIATOR] Worker stopped unexpectedly.', error);
-    process.exitCode = 1;
-    server.close();
   });
   void footballFeedWorker.catch((error: unknown) => {
     console.error('[FOOTBALL FEED] Worker stopped unexpectedly.', error);
-    process.exitCode = 1;
-    server.close();
   });
   void virtualFootballWorker.catch((error: unknown) => {
     console.error('[VFS] Worker stopped unexpectedly.', error);
-    process.exitCode = 1;
-    server.close();
   });
   void solanaWithdrawalWorker.catch((error: unknown) => {
     console.error(
       '[WITHDRAWAL] Solana dispatcher stopped unexpectedly.',
       error instanceof Error ? error.name : 'UnknownError'
     );
-    process.exitCode = 1;
-    server.close();
   });
 
   const close = (): void => {
