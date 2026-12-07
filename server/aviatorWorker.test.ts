@@ -44,12 +44,15 @@ function makeRound(
   };
 }
 
-function createWorkerPool(initialRound: TestRound | null) {
+function createWorkerPool(initialRound: TestRound | null, migrationLockAvailable = true) {
   const statements: Array<{ sql: string; values?: unknown[] }> = [];
   let activeRound = initialRound;
   const client = {
     async query(sql: string, values?: unknown[]) {
       statements.push({ sql, values });
+      if (sql.includes('pg_try_advisory_xact_lock')) {
+        return { rows: [{ locked: migrationLockAvailable }], rowCount: 1 };
+      }
       if (sql.includes("WHERE status IN ('BETTING', 'RUNNING')")) {
         return {
           rows: activeRound && activeRound.status !== 'CRASHED' ? [activeRound] : [],
@@ -117,11 +120,34 @@ function createWorkerPool(initialRound: TestRound | null) {
     release() {}
   };
   return {
-    pool: { connect: async () => client } as unknown as Pool,
+    pool: {
+      connect: async () => client,
+      async query(sql: string) {
+        if (sql.includes('FROM aviator_rounds ORDER BY created_at DESC LIMIT 1')) {
+          return {
+            rows: activeRound ? [activeRound] : [],
+            rowCount: activeRound ? 1 : 0
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+    } as unknown as Pool,
     statements,
     getActiveRound: () => activeRound
   };
 }
+
+test('Aviator skips round mutations while a migration holds the advisory lock', async () => {
+  const now = new Date('2026-12-03T05:30:00.000Z');
+  const betting = makeRound(firstRoundId, 'BETTING', now);
+  const { pool, statements } = createWorkerPool(betting, false);
+
+  const round = await tickAviatorRound(pool, now);
+
+  assert.equal(round.status, 'BETTING');
+  assert.ok(statements.some(({ sql }) => sql === 'ROLLBACK'));
+  assert.ok(!statements.some(({ sql }) => sql.includes("WHERE status IN ('BETTING', 'RUNNING')")));
+});
 
 test('Aviator opens the next betting window after a crashed round and activates queued wagers', async () => {
   const now = new Date('2026-12-03T05:30:00.000Z');

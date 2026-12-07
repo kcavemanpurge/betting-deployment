@@ -125,6 +125,14 @@ export async function tickAviatorRound(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const migrationLock = await client.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_xact_lock(hashtext('sovereign-bet-migrations')) AS locked"
+    );
+    if (!migrationLock.rows[0]?.locked) {
+      await client.query('ROLLBACK');
+      return await readPublicRound(pool);
+    }
+
     let round = await loadActiveRound(client);
     if (!round) {
       try {
