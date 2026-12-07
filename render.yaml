@@ -5,7 +5,7 @@ services:
     plan: starter
     buildCommand: npm ci && npm run build && npm run config:public
     startCommand: node dist/migrate.js && npm start
-    healthCheckPath: /api/health
+    healthCheckPath: /api/ready
     envVars:
       - key: NODE_VERSION
         value: "20"

@@ -6,6 +6,7 @@ import {
   multiplierForElapsedMs,
   settleAutomaticAviatorWagers
 } from './settlement.js';
+import { workerHealth } from './workerHealth.js';
 
 interface RoundRow extends QueryResultRow {
   round_id: string;
@@ -216,12 +217,15 @@ export async function runAviatorLoop(
   signal?: AbortSignal
 ): Promise<void> {
   let delayMs = tickIntervalMs;
+  workerHealth.start('aviator-rounds');
   while (!signal?.aborted) {
     try {
       publish(await tickAviatorRound(pool));
+      workerHealth.success('aviator-rounds');
       delayMs = tickIntervalMs;
     } catch (error) {
       console.error('[AVIATOR] Round worker tick failed.', error);
+      workerHealth.failure('aviator-rounds', error);
       delayMs = Math.min(delayMs * 2, 5_000);
     }
     await new Promise<void>((resolve) => {
@@ -235,4 +239,5 @@ export async function runAviatorLoop(
       if (signal?.aborted) done();
     });
   }
+  workerHealth.stop('aviator-rounds');
 }

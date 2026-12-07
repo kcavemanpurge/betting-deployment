@@ -11,7 +11,7 @@
     "build": "tsc -p tsconfig.json && npm run build:admin",
     "build:admin": "vite build --config vite.admin.config.js",
     "start": "node dist/index.js",
-    "test": "tsx --test server/settlement.test.ts server/aviatorWorker.test.ts server/solanaServices.test.ts server/solanaWithdrawalWorker.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/onDemandFootball.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts server/authIdentity.test.ts server/withdrawals.test.ts server/adminPushService.test.ts server/adminRealtime.test.ts server/adminRouter.test.ts",
+    "test": "tsx --test public/withdrawalIdempotency.test.js server/settlement.test.ts server/aviatorWorker.test.ts server/solanaServices.test.ts server/solanaWithdrawalWorker.test.ts server/virtualFootball.test.ts server/vfsRounds.test.ts server/onDemandFootball.test.ts server/footballFeedWorker.test.ts server/firebaseAuth.test.ts server/accountVerification.test.ts server/authIdentity.test.ts server/withdrawals.test.ts server/adminPushService.test.ts server/adminRealtime.test.ts server/adminRouter.test.ts server/workerHealth.test.ts",
     "check": "npm run build && node --check public/app.js && node --check public/admin/admin.js && node --check public/admin/react/admin.js && node --check public/admin/sw.js && node --check public/config.js && node --check scripts/configure-public.mjs && npm test",
     "migrate": "tsx server/migrate.ts",
     "config:public": "node scripts/configure-public.mjs",

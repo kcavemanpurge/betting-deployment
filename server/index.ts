@@ -18,6 +18,7 @@ import { runSolanaWithdrawalLoop } from './solanaWithdrawalWorker.js';
 import type { PublicAviatorRound } from './aviatorWorker.js';
 import { AdminPushService } from './adminPushService.js';
 import { AdminRealtime } from './adminRealtime.js';
+import { workerHealth } from './workerHealth.js';
 
 async function main(): Promise<void> {
   const projectId = process.env.FIREBASE_PROJECT_ID;
@@ -89,6 +90,18 @@ async function main(): Promise<void> {
     legacyHeaders: false
   }));
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+  app.get('/api/ready', async (_req, res) => {
+    try {
+      await pool.query('SELECT 1');
+      res.json({ status: 'ready' });
+    } catch (error) {
+      console.error(
+        '[HEALTH] Readiness check failed.',
+        error instanceof Error ? error.name : 'UnknownError'
+      );
+      res.status(503).json({ status: 'unavailable' });
+    }
+  });
 
   const growthRate = Number(process.env.AVIATOR_GROWTH_RATE ?? '0.06');
   if (!Number.isFinite(growthRate) || growthRate <= 0 || growthRate > 0.5) {
@@ -153,21 +166,26 @@ async function main(): Promise<void> {
   const virtualFootballWorker = runVirtualFootballLoop(pool, workerShutdown.signal);
   const solanaWithdrawalWorker = runSolanaWithdrawalLoop(pool, workerShutdown.signal);
   void worker.catch((error: unknown) => {
+    workerHealth.failure('aviator-rounds', error);
     console.error('[AVIATOR] Worker stopped unexpectedly.', error);
     process.exitCode = 1;
     server.close();
   });
   void footballFeedWorker.catch((error: unknown) => {
+    workerHealth.failure('sports-feed', error);
+    workerHealth.failure('sports-results', error);
     console.error('[FOOTBALL FEED] Worker stopped unexpectedly.', error);
     process.exitCode = 1;
     server.close();
   });
   void virtualFootballWorker.catch((error: unknown) => {
+    workerHealth.failure('virtual-football', error);
     console.error('[VFS] Worker stopped unexpectedly.', error);
     process.exitCode = 1;
     server.close();
   });
   void solanaWithdrawalWorker.catch((error: unknown) => {
+    workerHealth.failure('withdrawal-dispatch', error);
     console.error(
       '[WITHDRAWAL] Solana dispatcher stopped unexpectedly.',
       error instanceof Error ? error.name : 'UnknownError'

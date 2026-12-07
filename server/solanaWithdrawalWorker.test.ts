@@ -38,6 +38,15 @@ function createPoolAndStatements(options: { returnedSignature?: string } = {}): 
       if (sql.includes('pg_advisory_unlock')) {
         return { rows: [{ pg_advisory_unlock: true }], rowCount: 1 };
       }
+      if (sql.includes('RETURNING user_id, amount_units')) {
+        return {
+          rows: [{ user_id: 'user-1', amount_units: '1000000' }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('INSERT INTO ledger_entries')) {
+        return { rows: [{ ledger_entry_id: 'ledger-refund-1' }], rowCount: 1 };
+      }
       return { rows: [], rowCount: 1 };
     },
     release() {}
@@ -107,4 +116,21 @@ test('a mismatched RPC signature is not marked broadcast or confirmed', async ()
   assert.equal(statements.some((sql) => sql.includes("SET status = 'BROADCAST'")), false);
   assert.equal(statements.some((sql) => sql.includes("SET status = 'CONFIRMED'")), false);
   assert.ok(statements.some((sql) => sql.includes('dispatch_error')));
+});
+
+test('an on-chain failure marks the withdrawal failed and refunds its reserved balance', async () => {
+  const { pool, statements } = createPoolAndStatements();
+  const adapter = createAdapter('signature-1');
+  adapter.confirmTransaction = async () => 'FAILED';
+
+  await processApprovedSolanaWithdrawals(pool, adapter);
+
+  assert.ok(statements.some((sql) => sql.includes("SET status = 'FAILED'")));
+  assert.ok(statements.some((sql) =>
+    sql.includes('INSERT INTO ledger_entries') &&
+    sql.includes('ON CONFLICT (user_id, idempotency_key) DO NOTHING')
+  ));
+  assert.ok(statements.some((sql) =>
+    sql.includes('SET withdrawable_balance = withdrawable_balance +')
+  ));
 });

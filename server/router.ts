@@ -39,6 +39,7 @@ import {
   encryptKycDocument,
   isAllowedKycMimeType
 } from './accountVerification.js';
+import { workerHealth } from './workerHealth.js';
 
 declare global {
   namespace Express {
@@ -265,6 +266,35 @@ export function createApiRouter(
   notifyWithdrawalCreated: (withdrawalId: string, createdAt: string) => Promise<void>
 ): Router {
   const router = Router();
+
+  router.get('/admin/operations/health', authenticate(verifyToken, false, true), async (_req, res) => {
+    let database: { status: 'healthy' | 'unavailable'; latencyMs: number | null } = {
+      status: 'healthy',
+      latencyMs: null
+    };
+    try {
+      const startedAt = Date.now();
+      await pool.query('SELECT 1');
+      database.latencyMs = Date.now() - startedAt;
+    } catch (error) {
+      database = { status: 'unavailable', latencyMs: null };
+      console.error(
+        '[ADMIN OPERATIONS] Database health check failed.',
+        error instanceof Error ? error.name : 'UnknownError'
+      );
+    }
+
+    const workers = workerHealth.snapshot();
+    const degraded = database.status !== 'healthy' ||
+      workers.some((worker) => worker.state === 'DEGRADED' || worker.state === 'DISABLED');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      status: degraded ? 'degraded' : 'healthy',
+      checkedAt: new Date().toISOString(),
+      database,
+      workers
+    });
+  });
 
   router.get('/state', authenticate(verifyToken, true), async (req, res, next) => {
     try {
@@ -1112,6 +1142,66 @@ export function createApiRouter(
           });
       }
       res.status(withdrawal.created ? 201 : 200).json({ withdrawal });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/admin/withdrawals/activity', authenticate(verifyToken, false, true), async (_req, res, next) => {
+    try {
+      const result = await pool.query<{
+        withdrawal_id: string;
+        user_id: string;
+        amount_units: string;
+        destination_address: string;
+        status: string;
+        created_at: Date;
+        approved_by: string | null;
+        approved_at: Date | null;
+        rejected_by: string | null;
+        rejected_at: Date | null;
+        rejection_reason: string | null;
+        dispatch_signature: string | null;
+        broadcast_at: Date | null;
+        confirmed_at: Date | null;
+        dispatch_error: string | null;
+        email: string | null;
+        first_name: string | null;
+        last_name: string | null;
+      }>(
+        `SELECT w.withdrawal_id, w.user_id, w.amount_units, w.destination_address,
+                w.status, w.created_at, w.approved_by, w.approved_at,
+                w.rejected_by, w.rejected_at, w.rejection_reason,
+                w.dispatch_signature, w.broadcast_at, w.confirmed_at, w.dispatch_error,
+                u.email, p.first_name, p.last_name
+         FROM withdrawal_requests w
+         JOIN users u ON u.firebase_uid = w.user_id
+         LEFT JOIN account_profiles p ON p.firebase_uid = w.user_id
+         WHERE w.status <> 'PENDING_ADMIN_REVIEW'
+         ORDER BY w.created_at DESC
+         LIMIT 100`
+      );
+      res.set('Cache-Control', 'no-store').json({
+        withdrawals: result.rows.map((row) => ({
+          withdrawalId: row.withdrawal_id,
+          userId: row.user_id,
+          email: row.email,
+          displayName: [row.first_name, row.last_name].filter(Boolean).join(' ') || null,
+          amount: formatUnits(row.amount_units),
+          destinationAddress: row.destination_address,
+          status: row.status,
+          createdAt: row.created_at.toISOString(),
+          approvedBy: row.approved_by,
+          approvedAt: row.approved_at?.toISOString() ?? null,
+          rejectedBy: row.rejected_by,
+          rejectedAt: row.rejected_at?.toISOString() ?? null,
+          rejectionReason: row.rejection_reason,
+          dispatchSignature: row.dispatch_signature,
+          broadcastAt: row.broadcast_at?.toISOString() ?? null,
+          confirmedAt: row.confirmed_at?.toISOString() ?? null,
+          dispatchError: row.dispatch_error
+        }))
+      });
     } catch (error) {
       next(error);
     }

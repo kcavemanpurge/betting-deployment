@@ -1,44 +1,13 @@
-const STORAGE_KEY = 'sovereign_standalone_sports_v1';
-const API_BASE = (typeof window !== 'undefined' && window.__API_BASE_URL__)
-  ? String(window.__API_BASE_URL__).replace(/\/+$/, '')
-  : '';
-
-function escapeHtml(val) {
-  return String(val ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function loadPersisted() {
-  try {
-    const raw =
-      (typeof localStorage !== 'undefined' && localStorage.getItem(STORAGE_KEY)) ||
-      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(STORAGE_KEY)) ||
-      null;
-    if (!raw) return { slip: [], history: [], stake: 10 };
-    const parsed = JSON.parse(raw);
-    const stakeNum = Number(parsed.stake);
-    return {
-      slip: Array.isArray(parsed.slip) ? parsed.slip : [],
-      history: Array.isArray(parsed.history) ? parsed.history : [],
-      stake: Number.isFinite(stakeNum) && stakeNum >= 0 ? stakeNum : 10
-    };
-  } catch {
-    return { slip: [], history: [], stake: 10 };
-  }
-}
-
-let persisted = loadPersisted();
-
-function savePersisted() {
-  const raw = JSON.stringify(persisted);
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, raw);
-  } catch { /* ignore storage quota/restriction */ }
-  try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(STORAGE_KEY, raw);
-  } catch { /* ignore storage quota/restriction */ }
-}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="refresh" content="0;url=/#all-sports">
+    <title>Sports</title>
+    <script>window.location.replace('/#all-sports');</script>
+  </head>
+  <body>
+    <p>Opening <a href="/#all-sports">Sports</a>.</p>
+  </body>
+</html>

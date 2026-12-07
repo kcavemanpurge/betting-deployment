@@ -11,6 +11,7 @@ import {
   loadSolanaKeypair,
   signSolanaTransaction
 } from './services/solanaSigner.js';
+import { workerHealth } from './workerHealth.js';
 
 const SOLANA_WITHDRAWAL_LOCK_ID = 8_741_953_102;
 const SOLANA_WITHDRAWAL_BATCH_SIZE = 10;
@@ -328,14 +329,18 @@ export async function processApprovedSolanaWithdrawals(
       [SOLANA_WITHDRAWAL_BATCH_SIZE]
     );
 
+    let cycleError: unknown = null;
     for (const job of queue.rows) {
       try {
         await processWithdrawal(pool, client, job, adapter);
-      } catch {
+      } catch (error) {
+        cycleError = error;
         await recordRetryableError(client, job.withdrawal_id);
         console.error(`[WITHDRAWAL] Solana dispatch remains pending for ${job.withdrawal_id}.`);
       }
     }
+    if (cycleError) workerHealth.failure('withdrawal-dispatch', cycleError);
+    else workerHealth.success('withdrawal-dispatch');
     return queue.rows.length;
   } finally {
     if (lockAcquired) {
@@ -359,6 +364,7 @@ function waitForNextCycle(signal: AbortSignal): Promise<void> {
 }
 
 export async function runSolanaWithdrawalLoop(pool: Pool, signal: AbortSignal): Promise<void> {
+  workerHealth.start('withdrawal-dispatch');
   while (!signal.aborted) {
     try {
       const pending = await pool.query<{ has_pending: boolean }>(
@@ -369,8 +375,9 @@ export async function runSolanaWithdrawalLoop(pool: Pool, signal: AbortSignal): 
       );
       if (pending.rows[0]?.has_pending) {
         await processApprovedSolanaWithdrawals(pool, createSolanaWithdrawalAdapter());
-      }
+      } else workerHealth.success('withdrawal-dispatch');
     } catch (error) {
+      workerHealth.failure('withdrawal-dispatch', error);
       console.error(
         '[WITHDRAWAL] Solana dispatcher cycle failed.',
         error instanceof Error ? error.name : 'UnknownError'
@@ -378,4 +385,5 @@ export async function runSolanaWithdrawalLoop(pool: Pool, signal: AbortSignal): 
     }
     await waitForNextCycle(signal);
   }
+  workerHealth.stop('withdrawal-dispatch');
 }

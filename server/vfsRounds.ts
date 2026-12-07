@@ -7,6 +7,7 @@ import {
   virtualFootballLeagues,
   type VirtualFootballLeagueCode
 } from './virtualFootball.js';
+import { workerHealth } from './workerHealth.js';
 
 export const VFS_BETTING_WINDOW_MS = 60_000;
 export const VFS_MATCH_DURATION_MS = 10 * 60_000;
@@ -379,15 +380,21 @@ function waitForNextTick(signal?: AbortSignal): Promise<void> {
 }
 
 export async function runVirtualFootballLoop(pool: Pool, signal?: AbortSignal): Promise<void> {
+  workerHealth.start('virtual-football');
   while (!signal?.aborted) {
+    let cycleError: unknown = null;
     for (const leagueCode of virtualFootballLeagues) {
       if (signal?.aborted) break;
       try {
         await advanceVirtualFootballLeague(pool, leagueCode);
       } catch (error) {
         console.error(`[VFS] Round update failed for ${leagueCode}.`, error);
+        cycleError = error;
       }
     }
+    if (cycleError) workerHealth.failure('virtual-football', cycleError);
+    else workerHealth.success('virtual-football');
     await waitForNextTick(signal);
   }
+  workerHealth.stop('virtual-football');
 }

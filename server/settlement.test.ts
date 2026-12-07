@@ -577,6 +577,77 @@ test('withdrawal reserves only withdrawable funds in a serializable ledger trans
   assert.ok(statements.some(({ sql }) => sql === 'COMMIT'));
 });
 
+test('withdrawal idempotent retry returns the original request without reserving twice', async () => {
+  let savedWithdrawal: Record<string, unknown> | null = null;
+  let debitCount = 0;
+  let insertCount = 0;
+  let ledgerCount = 0;
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      if (sql.includes('INSERT INTO users')) return { rows: [], rowCount: 0 };
+      if (sql.includes('UPDATE users SET email')) {
+        return {
+          rows: [{
+            firebase_uid: 'user-1',
+            email: 'user@example.test',
+            promo_balance: '10000000',
+            withdrawable_balance: '2000000'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.startsWith('SELECT withdrawal_id, amount_units')) {
+        return { rows: savedWithdrawal ? [savedWithdrawal] : [], rowCount: savedWithdrawal ? 1 : 0 };
+      }
+      if (sql.includes('FROM kyc_submissions')) return { rows: [{ status: 'APPROVED' }], rowCount: 1 };
+      if (sql.includes('SELECT withdrawable_balance')) {
+        return { rows: [{ withdrawable_balance: '2000000' }], rowCount: 1 };
+      }
+      if (sql.includes('INSERT INTO withdrawal_requests')) {
+        insertCount += 1;
+        savedWithdrawal = {
+          withdrawal_id: 'withdrawal-1',
+          amount_units: values?.[1],
+          destination_address: values?.[2],
+          token_mint: values?.[3],
+          status: 'PENDING_ADMIN_REVIEW',
+          request_hash: values?.[5],
+          dispatch_nonce: 'dispatch-nonce-1',
+          created_at: new Date('2026-11-20T08:00:00.000Z')
+        };
+        return { rows: [savedWithdrawal], rowCount: 1 };
+      }
+      if (sql.includes('SET withdrawable_balance = withdrawable_balance -')) {
+        debitCount += 1;
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes('INSERT INTO ledger_entries')) {
+        ledgerCount += 1;
+        return { rows: [], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+  const input = {
+    identity: { uid: 'user-1', email: 'user@example.test' },
+    amount: '100.0000',
+    destinationAddress: OFFICIAL_SOLANA_USDT_MINT,
+    idempotencyKey: 'withdrawal-repeat-1'
+  };
+
+  const original = await requestWithdrawal(pool, input);
+  const retry = await requestWithdrawal(pool, input);
+
+  assert.equal(original.created, true);
+  assert.equal(retry.created, false);
+  assert.equal(retry.withdrawalId, original.withdrawalId);
+  assert.equal(debitCount, 1);
+  assert.equal(insertCount, 1);
+  assert.equal(ledgerCount, 1);
+});
+
 test('withdrawal requests are rejected until the latest KYC submission is approved', async () => {
   const statements: string[] = [];
   const client = {

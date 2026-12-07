@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { parseUnits, settleFootballFixture } from './settlement.js';
+import { workerHealth } from './workerHealth.js';
 
 const eventSchema = z.object({
   id: z.string().min(1).max(200),
@@ -581,31 +582,49 @@ export async function runFootballFeedLoop(pool: Pool, signal?: AbortSignal): Pro
   const apiKey = process.env.ODDS_API_KEY?.trim();
   if (!apiKey) {
     console.error('[FOOTBALL FEED] Ingestion is disabled because ODDS_API_KEY is not configured.');
+    workerHealth.disabled('sports-feed');
+    workerHealth.disabled('sports-results');
     return;
   }
   const intervalMs = syncIntervalMs();
   const resultsIntervalMs = resultsSyncIntervalMs();
   let lastResultsSyncAt = 0;
+  workerHealth.start('sports-feed');
+  workerHealth.start('sports-results');
 
   while (!signal?.aborted) {
     const scoresSyncDue = Date.now() - lastResultsSyncAt >= resultsIntervalMs;
     let scoresSyncComplete = true;
+    let feedError: unknown = null;
+    let resultsError: unknown = null;
     for (const league of supportedLeagues) {
       if (signal?.aborted) break;
       try {
         const count = await syncFootballLeague(pool, league, apiKey);
         console.info(`[FOOTBALL FEED] Synced ${count} ${league.name} events.`);
-      } catch {
+      } catch (error) {
+        feedError = error;
         console.error(`[FOOTBALL FEED] Sync failed for ${league.name}; it will retry.`);
       }
       if (scoresSyncDue) {
         try {
           const count = await syncFootballScores(pool, league, apiKey);
           console.info(`[FOOTBALL FEED] Saved ${count} ${league.name} score snapshots.`);
-        } catch {
+        } catch (error) {
           scoresSyncComplete = false;
+          resultsError = error;
           console.error(`[FOOTBALL FEED] Score sync failed for ${league.name}; it will retry.`);
         }
+      }
+    }
+    if (feedError) workerHealth.failure('sports-feed', feedError);
+    else workerHealth.success('sports-feed');
+    workerHealth.heartbeat('sports-results');
+    if (scoresSyncDue) {
+      if (resultsError || !scoresSyncComplete) {
+        workerHealth.failure('sports-results', resultsError);
+      } else {
+        workerHealth.success('sports-results');
       }
     }
     if (scoresSyncDue && scoresSyncComplete) lastResultsSyncAt = Date.now();
@@ -620,5 +639,7 @@ export async function runFootballFeedLoop(pool: Pool, signal?: AbortSignal): Pro
       if (signal?.aborted) done();
     });
   }
+  workerHealth.stop('sports-feed');
+  workerHealth.stop('sports-results');
 }
 

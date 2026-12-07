@@ -6,6 +6,7 @@
     "rootDir": "server",
     "outDir": "dist",
     "strict": true,
+    "types": ["node"],
     "noImplicitOverride": true,
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,

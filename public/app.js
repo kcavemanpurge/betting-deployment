@@ -1,9 +1,12 @@
+import {
+  clearWithdrawalRetryKey,
+  getWithdrawalRetryKey
+} from './withdrawalIdempotency.js';
+
 const config = window.SOVEREIGN_CONFIG ?? {};
 const apiBaseUrl = String(config.apiBaseUrl ?? '').replace(/\/+$/, '') || window.location.origin;
 const firebaseConfig = config.firebase ?? {};
 const ON_DEMAND_MATCH_DURATION_SECONDS = 10 * 60;
-const practicePreviewsEnabled = config.enablePracticePreviews === true ||
-  ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 const byId = (id) => document.getElementById(id);
 let auth = null;
 let authToken = null;
@@ -11,18 +14,17 @@ let currentRound = null;
 let activeAviatorWagers = [];
 const aviatorPanelWagerIds = [null, null];
 const aviatorPanelModes = ['manual', 'manual'];
-let aviatorPlayMode = 'account';
-let aviatorActivityTab = 'all';
 let selectedMarket = null;
 let selectedVfsMarkets = [];
 let serviceOnline = false;
 let polling = false;
-let previewMode = true;
 let availableBalance = 0;
 let withdrawableBalance = 0;
 const wagerHistory = { AVIATOR: [], FOOTBALL: [], VFS: [] };
 const wagerHistoryLoaded = { AVIATOR: false, FOOTBALL: false, VFS: false };
 let ledgerEntries = [];
+let ledgerPage = 0;
+const ledgerPageSize = 10;
 let winNoticeTimeout = null;
 let kycStatus = 'NOT_SUBMITTED';
 let accountProfile = null;
@@ -30,6 +32,7 @@ let accountLoadedUid = null;
 let accountSignupRequested = false;
 let profileSaving = false;
 let kycSubmitting = false;
+let withdrawalSubmitting = false;
 let authRequestInProgress = false;
 let marketEvents = [];
 const expandedEventIds = new Set();
@@ -47,6 +50,7 @@ let activeVfsMatchdayId = 'ALL';
 let selectedLiveRoundId = null;
 let onDemandMatches = [];
 let selectedOnDemandMatchId = null;
+let onDemandView = 'watch';
 let onDemandPolling = false;
 let onDemandActionAnimation = null;
 let onDemandActionSubmitting = false;
@@ -96,7 +100,6 @@ const elements = {
   aviatorSlipModeTwo: byId('aviator-slip-mode-two'),
   aviatorSlipOddsTwo: byId('aviator-slip-odds-two'),
   aviatorReturnTwo: byId('aviator-return-two'),
-  aviatorActivityList: byId('aviator-activity-list'),
   marketEvents: byId('market-events'),
   sportsEvents: byId('sports-events'),
   liveEvents: byId('live-events-list'),
@@ -122,6 +125,7 @@ const elements = {
   footballOdds: byId('football-odds'),
   footballReturn: byId('football-return'),
   vfsForm: byId('vfs-form'),
+  vfsSlipEmpty: byId('vfs-slip-empty'),
   vfsStake: byId('vfs-stake'),
   vfsSubmit: byId('vfs-submit'),
   vfsWagerMessage: byId('vfs-wager-message'),
@@ -135,6 +139,10 @@ const elements = {
   sportsBetHistory: byId('sports-bet-history'),
   vfsBetHistory: byId('vfs-bet-history'),
   ledgerHistory: byId('ledger-history'),
+  ledgerEntryCount: byId('ledger-entry-count'),
+  ledgerPrevious: byId('ledger-previous'),
+  ledgerNext: byId('ledger-next'),
+  ledgerPageStatus: byId('ledger-page-status'),
   withdrawalForm: byId('withdrawal-form'),
   withdrawalAddress: byId('withdrawal-address'),
   withdrawalAmount: byId('withdrawal-amount'),
@@ -160,14 +168,6 @@ const elements = {
   kycAdminQueue: byId('kyc-admin-queue'),
   refreshKycQueue: byId('refresh-kyc-queue'),
   serverClock: byId('server-clock'),
-  railClock: byId('rail-clock'),
-  rightRail: document.querySelector('.right-rail'),
-  railTabBetslip: byId('slip-tab-betslip'),
-  railTabMyBets: byId('slip-tab-my-bets'),
-  singleSlip: byId('single-slip'),
-  myBetsRail: byId('my-bets-rail'),
-  railBetHistoryList: byId('rail-bet-history-list'),
-  slipTabCount: byId('slip-tab-count'),
   hotMatchesList: byId('hot-matches-list'),
   ticketWinNotice: byId('ticket-win-notice'),
   vfsEvents: byId('vfs-events'),
@@ -208,6 +208,10 @@ const elements = {
   onDemandStart: byId('on-demand-start'),
   onDemandMessage: byId('on-demand-message'),
   onDemandMatchList: byId('on-demand-match-list'),
+  onDemandWatchView: byId('on-demand-watch-view'),
+  onDemandScoresView: byId('on-demand-scores-view'),
+  onDemandScoresList: byId('on-demand-scores-list'),
+  onDemandViewTabs: document.querySelectorAll('[data-on-demand-view]'),
   onDemandCurrentMatch: byId('on-demand-current-match'),
   onDemandLeagueName: byId('on-demand-league-name'),
   onDemandMatchStatus: byId('on-demand-match-status'),
@@ -366,9 +370,6 @@ const aviatorPanels = [
     idempotencyKey: null
   }
 ];
-const previewCycleMs = 22_000;
-const previewReadyMs = 3_000;
-const previewFlightMs = 16_000;
 const vfsMatchDurationMs = 10 * 60_000;
 
 function node(tag, className, value) {
@@ -447,7 +448,11 @@ async function request(path, options = {}) {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = typeof payload?.error === 'string' ? payload.error : 'The service could not complete the request.';
+    const message = response.status >= 500
+      ? 'This service is temporarily unavailable.'
+      : typeof payload?.error === 'string'
+        ? payload.error
+        : 'The service could not complete the request.';
     throw new Error(message);
   }
   return payload;
@@ -455,21 +460,12 @@ async function request(path, options = {}) {
 
 function renderFlight(round) {
   currentRound = round ?? null;
-  if (aviatorPlayMode === 'fun') {
-    previewMode = true;
-    renderFlightPreview(performance.now());
-    updateActionState();
-    return;
-  }
   if (!round) {
-    previewMode = practicePreviewsEnabled;
     updateActionState();
-    if (previewMode) renderFlightPreview(performance.now());
-    else renderFlightUnavailable();
+    renderFlightUnavailable();
     return;
   }
 
-  previewMode = false;
   const status = String(round.status ?? 'WAITING').toUpperCase();
   const multiplier = Number(round.multiplier);
   elements.aviatorRoundLabel.textContent = 'ROUND';
@@ -577,85 +573,11 @@ function syncAviatorPanelWagers(wagers) {
   }
 }
 
-function renderAviatorActivity() {
-  for (const tab of document.querySelectorAll('[data-aviator-activity-tab]')) {
-    const active = tab.dataset.aviatorActivityTab === aviatorActivityTab;
-    tab.setAttribute('aria-selected', String(active));
-    tab.classList.toggle('active', active);
-  }
-  elements.aviatorActivityList.replaceChildren();
-  if (aviatorActivityTab === 'all') {
-    elements.aviatorActivityList.append(
-      node('p', 'history-empty', 'A public live-bet feed is not available from the current service.')
-    );
-    return;
-  }
-  if (aviatorActivityTab === 'top') {
-    const badges = [...elements.recentCrashes.children].map((badge) => badge.cloneNode(true));
-    if (!badges.length || badges[0]?.classList.contains('crash-history-empty')) {
-      elements.aviatorActivityList.append(node('p', 'history-empty', 'No server-recorded flight results yet.'));
-    } else {
-      const list = node('div', 'aviator-top-multipliers');
-      list.append(...badges);
-      elements.aviatorActivityList.append(list);
-    }
-    return;
-  }
-  if (!authToken) {
-    elements.aviatorActivityList.append(node('p', 'history-empty', 'Sign in to see your Aviator bets.'));
-    return;
-  }
-  const wagers = wagerHistory.AVIATOR.slice(0, 10);
-  if (!wagers.length) {
-    elements.aviatorActivityList.append(node('p', 'history-empty', 'No Aviator bets have been placed.'));
-    return;
-  }
-  for (const wager of wagers) {
-    const row = node('article', 'aviator-activity-row');
-    const status = String(wager.status ?? 'OPEN').replaceAll('_', ' ');
-    const details = node('div', 'aviator-activity-row-details');
-    details.append(
-      node('strong', '', status === 'OPEN' && currentRound?.status === 'RUNNING'
-        ? `LIVE · ${formatMultiplier(currentRound.multiplier)}`
-        : status),
-      node('span', '', `Stake ${money(wager.stake)}`)
-    );
-    const target = wager.auto_cashout
-      ? `Auto target ${formatMultiplier(wager.auto_cashout)}`
-      : status === 'OPEN' ? 'Manual cash-out' : `Return ${money(wager.payout)}`;
-    const currentMultiplier = Number(currentRound?.multiplier);
-    const cashoutEstimate = status === 'OPEN' && currentRound?.status === 'RUNNING' &&
-      currentMultiplier >= 1
-      ? ` · Est. cash-out ${money((Number(wager.stake) * currentMultiplier).toFixed(4))}`
-      : '';
-    row.append(details, node('small', '', `${target}${cashoutEstimate}`));
-    elements.aviatorActivityList.append(row);
-  }
-}
-
-function renderFlightPreview(timestamp) {
-  const elapsed = timestamp % previewCycleMs;
-  const flightElapsed = elapsed - previewReadyMs;
-  const progress = Math.max(0, Math.min(1, flightElapsed / previewFlightMs));
-  const multiplier = flightElapsed <= 0 ? 1 : Math.exp(1.5 * progress);
-  const isFlying = flightElapsed > 0 && flightElapsed < previewFlightMs;
-  const isEnded = flightElapsed >= previewFlightMs;
-
-  elements.aviatorRoundLabel.textContent = 'PRACTICE';
-  elements.aviatorStatus.textContent = isFlying ? 'FLYING' : isEnded ? 'ENDED' : 'READY';
-  elements.roundId.textContent = 'PRACTICE';
-  elements.bettingWindow.textContent = 'LOCAL ANIMATION · NO WAGER';
-  elements.multiplierLabel.textContent = 'SAMPLE MULTIPLIER';
-  elements.currentMultiplier.textContent = `${multiplier.toFixed(2)}x`;
-  elements.flightMessage.textContent = 'Practice animation only · no balance or live round.';
-  paintFlightPath(progress, isFlying || isEnded);
-}
-
 function renderFlightUnavailable() {
   elements.aviatorRoundLabel.textContent = 'ROUND';
   elements.aviatorStatus.textContent = 'UNAVAILABLE';
   elements.roundId.textContent = '—';
-  elements.bettingWindow.textContent = 'LIVE ROUND DATA UNAVAILABLE';
+  elements.bettingWindow.textContent = 'ROUND UNAVAILABLE';
   elements.multiplierLabel.textContent = 'CURRENT MULTIPLIER';
   elements.currentMultiplier.textContent = '—';
   elements.flightMessage.textContent = 'Waiting for live flight data.';
@@ -736,11 +658,15 @@ function selectSlipType(type) {
   selectedSlipType = type;
   elements.footballForm.hidden = type !== 'football';
   elements.aviatorForms.hidden = type !== 'aviator' || activeView !== 'aviator';
-  elements.vfsForm.hidden = type !== 'vfs';
+  elements.vfsForm.hidden = type !== 'vfs' || activeView !== 'vfs' ||
+    vfsDisplayMode !== 'matches';
+  elements.vfsSlipEmpty.hidden = type !== 'none' || activeView !== 'vfs' ||
+    vfsDisplayMode !== 'matches';
+  elements.slipEmpty.hidden = type !== 'none' ||
+    !['markets', 'sports', 'live'].includes(activeView);
   elements.vfsSubmit.textContent = selectedVfsMarkets.length > 1
     ? 'Place VFS accumulator'
     : 'Place VFS wager';
-  elements.slipEmpty.hidden = type !== 'none';
   elements.slipMode.textContent = type === 'football'
     ? 'SINGLE · FOOTBALL'
     : type === 'aviator' ? 'DUAL PANELS · AVIATOR'
@@ -751,7 +677,6 @@ function selectSlipType(type) {
   elements.slipSelectionCount.textContent = type === 'vfs'
     ? String(selectedVfsMarkets.length)
     : type === 'none' ? '0' : '1';
-  elements.slipTabCount.textContent = elements.slipSelectionCount.textContent;
 }
 
 function visibleMarketLabel(market, event, marketFilter) {
@@ -821,7 +746,7 @@ function renderEventCard(event, target, marketFilter = 'ALL') {
     option.dataset.marketId = market.market_id;
     option.disabled = market.status !== undefined && market.status !== 'OPEN';
     option.setAttribute('aria-pressed', String(selectedMarket?.marketId === market.market_id));
-    if (!authToken) option.title = 'Preview this price; sign in with a verified account to place a wager.';
+    if (!authToken) option.title = 'Sign in to place this wager.';
     option.addEventListener('click', () => selectMarket(market, event));
     marketOptions.append(option);
   }
@@ -1129,7 +1054,14 @@ function vfsLeagueLabel(code, fallback = code) {
     LIGUE1: 'Ligue 1',
     BUNDESLIGA: 'Bundesliga'
   };
-  return labels[code] ?? fallback ?? code;
+  const flags = {
+    EPL: '🇬🇧',
+    LALIGA: '🇪🇸',
+    SERIEA: '🇮🇹',
+    LIGUE1: '🇫🇷',
+    BUNDESLIGA: '🇩🇪'
+  };
+  return `${flags[code] ? `${flags[code]} ` : ''}${labels[code] ?? fallback ?? code}`;
 }
 
 function populateVfsLeagueSelect(leagues) {
@@ -1308,10 +1240,34 @@ function renderVfsRoundCard(round) {
   return card;
 }
 
+function renderVfsResultCard(round) {
+  const card = node('article', 'vfs-result-card');
+  const heading = node('div', 'vfs-result-heading');
+  heading.append(
+    node('span', 'vfs-fixture-label',
+      `${vfsLeagueLabel(round.league_code, round.league_name)} · Matchday ${round.matchday_number}`),
+    node('span', 'vfs-result-time', formatWhen(round.settled_at))
+  );
+  const scoreboard = node('div', 'vfs-result-score');
+  scoreboard.append(
+    node('strong', '', round.home_team),
+    node('b', '', `${round.home_goals ?? '—'} – ${round.away_goals ?? '—'}`),
+    node('strong', '', round.away_team)
+  );
+  const outcome = round.result_selection === 'DRAW'
+    ? 'Draw'
+    : round.result_selection === 'HOME' ? `${round.home_team} won`
+      : round.result_selection === 'AWAY' ? `${round.away_team} won`
+        : 'Result';
+  card.append(heading, scoreboard, node('span', 'vfs-result-outcome', outcome));
+  return card;
+}
+
 function renderVfsMatchdayOptions(rounds) {
   const includedStatuses = ['live', 'visualizer'].includes(vfsDisplayMode)
     ? ['RUNNING']
-    : vfsDisplayMode === 'matches' ? ['BETTING'] : ['BETTING', 'RUNNING'];
+    : vfsDisplayMode === 'results' ? ['SETTLED']
+      : vfsDisplayMode === 'matches' ? ['BETTING'] : ['BETTING', 'RUNNING'];
   const matchdays = new Map();
   for (const round of rounds) {
     if (!includedStatuses.includes(round.status)) continue;
@@ -1331,7 +1287,9 @@ function renderVfsMatchdayOptions(rounds) {
   if (signature !== vfsMatchdayOptionSignature) {
     elements.vfsMatchdaySelect.replaceChildren();
     const allMatchdays = node('option', '',
-      ['live', 'visualizer'].includes(vfsDisplayMode)
+      vfsDisplayMode === 'results'
+        ? 'All recent results'
+        : ['live', 'visualizer'].includes(vfsDisplayMode)
         ? 'All live matches'
         : 'All open fixtures');
     allMatchdays.value = 'ALL';
@@ -1368,13 +1326,14 @@ function setVfsPresentationMode(mode) {
 }
 
 function setVfsDisplayMode(mode) {
-  if (!['matches', 'live', 'visualizer', 'tables', 'history'].includes(mode)) return;
+  if (!['matches', 'live', 'visualizer', 'results', 'tables', 'history'].includes(mode)) return;
   vfsDisplayMode = mode;
   expandedVfsRoundId = null;
   activeVfsMatchdayId = 'ALL';
   for (const tab of document.querySelectorAll('[data-vfs-view]')) {
     tab.setAttribute('aria-selected', String(tab.dataset.vfsView === mode));
   }
+  selectSlipType(selectedSlipType);
   renderVirtualFootballState(virtualFootballState);
 }
 
@@ -1467,8 +1426,11 @@ function renderVirtualFootballState(payload) {
   const activeRounds = leagueRounds.filter((round) =>
     round.status === 'BETTING' || round.status === 'RUNNING'
   );
-  renderVfsMatchdayOptions(activeRounds);
-  const selectedMatchdayRounds = activeRounds.filter((round) =>
+  const recentResults = leagueRounds
+    .filter((round) => round.status === 'SETTLED')
+    .sort((left, right) => Date.parse(right.settled_at) - Date.parse(left.settled_at));
+  renderVfsMatchdayOptions(vfsDisplayMode === 'results' ? recentResults : activeRounds);
+  const selectedMatchdayRounds = (vfsDisplayMode === 'results' ? recentResults : activeRounds).filter((round) =>
     activeVfsMatchdayId === 'ALL' || round.matchday_id === activeVfsMatchdayId
   );
   const bettingRounds = selectedMatchdayRounds.filter((round) =>
@@ -1480,10 +1442,13 @@ function renderVirtualFootballState(payload) {
   );
   const visibleRounds = ['live', 'visualizer'].includes(vfsDisplayMode)
     ? liveRounds
-    : vfsDisplayMode === 'matches' ? bettingRounds : [];
+    : vfsDisplayMode === 'matches' ? bettingRounds
+      : vfsDisplayMode === 'results' ? selectedMatchdayRounds.slice(0, 50)
+        : [];
   elements.vfsTitle.textContent = vfsDisplayMode === 'live'
     ? 'Live matches'
     : vfsDisplayMode === 'visualizer' ? 'On-demand match visualizer'
+      : vfsDisplayMode === 'results' ? 'Recent results'
       : vfsDisplayMode === 'tables' ? 'League table'
         : vfsDisplayMode === 'history' ? 'My tickets' : 'Upcoming fixtures';
   activeVfsRound = vfsDisplayMode === 'visualizer' && selectedLiveRoundId
@@ -1503,8 +1468,8 @@ function renderVirtualFootballState(payload) {
     if (!elements.vfsForm.hidden) selectSlipType('none');
   }
   showMessage(elements.vfsMessage, authToken
-    ? 'Server-set odds · matches start on schedule when the normal countdown ends.'
-    : 'Preview mode · view all available virtual fixtures and odds; sign in to wager.');
+    ? 'Select match odds to build your VFS ticket.'
+    : 'Browse scheduled fixtures and odds. Sign in to place a wager.');
   renderLeagueCatalog(selectedLeague ? [selectedLeague] : leagues);
   const runningCount = activeRounds.filter((round) => round.status === 'RUNNING').length;
   elements.vfsCount.textContent = activeRounds.length
@@ -1524,14 +1489,20 @@ function renderVirtualFootballState(payload) {
       ? `No live matches in ${leagueScope} right now.`
       : vfsDisplayMode === 'visualizer'
         ? `No live matches are available to visualize in ${leagueScope} right now.`
-      : `No betting-open fixtures in ${leagueScope}. The next matchday will appear when scheduled by the server.`;
-  for (const round of visibleRounds) elements.vfsEvents.append(renderVfsRoundCard(round));
+        : vfsDisplayMode === 'results'
+          ? `No recent results in ${leagueScope}.`
+      : `No betting-open fixtures in ${leagueScope}.`;
+  for (const round of visibleRounds) {
+      elements.vfsEvents.append(vfsDisplayMode === 'results'
+        ? renderVfsResultCard(round)
+        : renderVfsRoundCard(round));
+  }
   elements.vfsEvents.hidden = ['tables', 'history'].includes(vfsDisplayMode);
   elements.leagueSource.hidden = vfsDisplayMode !== 'tables';
   elements.vfsMarketTabs.hidden = vfsDisplayMode !== 'matches';
   elements.vfsQuickPicks.hidden = vfsDisplayMode !== 'matches';
   elements.vfsHistoryView.hidden = vfsDisplayMode !== 'history';
-  elements.vfsSignIn.hidden = vfsDisplayMode === 'history';
+  elements.vfsSignIn.hidden = ['history', 'tables', 'results'].includes(vfsDisplayMode);
   elements.vfsMatchdayClock.textContent = vfsDisplayMode === 'live'
     ? activeVfsRound
       ? `LIVE · ${vfsMinute(activeVfsRound)} · ${liveRounds.length} MATCH${liveRounds.length === 1 ? '' : 'ES'}`
@@ -1540,6 +1511,8 @@ function renderVirtualFootballState(payload) {
       ? activeVfsRound
         ? `LIVE · ${vfsMinute(activeVfsRound)}`
         : liveRounds.length ? 'SELECT A LIVE MATCH' : 'NO LIVE MATCHES'
+    : vfsDisplayMode === 'results'
+      ? `${visibleRounds.length} RECENT RESULT${visibleRounds.length === 1 ? '' : 'S'}`
     : vfsDisplayMode === 'history' ? 'MY TICKETS'
       : bettingRounds.length
         ? activeVfsMatchdayId === 'ALL'
@@ -1568,14 +1541,14 @@ function renderVirtualFootballState(payload) {
       ? '— — —'
       : `${activeVfsRound.home_goals} — ${activeVfsRound.away_goals}`;
     elements.practiceMinute.textContent = vfsMinute(activeVfsRound);
-    elements.practicePossession.textContent = 'ANIMATED VIEW · SERVER-CONTROLLED SCORE';
+    elements.practicePossession.textContent = 'LIVE MATCH';
   } else {
     elements.practiceHomeName.textContent = '—';
     elements.practiceAwayName.textContent = '—';
     elements.practiceScore.textContent = '— — —';
     elements.practiceStatus.textContent = 'WAITING';
     elements.practiceMinute.textContent = '—';
-    elements.practicePossession.textContent = 'SERVER ROUND STATUS';
+    elements.practicePossession.textContent = 'MATCH STATUS';
   }
   elements.practicePitch.hidden = !activeVfsRound || vfsPresentationMode !== 'simulation';
   for (const button of document.querySelectorAll('[data-vfs-presentation]')) {
@@ -1600,7 +1573,7 @@ async function refreshVirtualFootballState() {
   try {
     const payload = await request('/api/vfs/state');
     if (!Array.isArray(payload.leagues) || !Array.isArray(payload.rounds)) {
-      throw new Error('The virtual football service returned an invalid response.');
+      throw new Error('Virtual Football is temporarily unavailable.');
     }
     renderVirtualFootballState(payload);
   } catch (error) {
@@ -1616,13 +1589,14 @@ async function refreshVirtualFootballState() {
     vfsMatchdayOptionSignature = null;
     selectedVfsMarkets = [];
     renderVfsAccumulatorSelections();
+    selectSlipType('none');
     populateVfsLeagueSelect([]);
     renderVfsMatchdayOptions([]);
     elements.hubVfsStatus.textContent = 'UNAVAILABLE';
-    elements.vfsCount.textContent = 'DATA UNAVAILABLE';
+    elements.vfsCount.textContent = 'UNAVAILABLE';
     elements.vfsEmpty.hidden = vfsDisplayMode === 'history';
-    elements.vfsEmpty.textContent = 'Virtual football database data is temporarily unavailable.';
-    showMessage(elements.vfsMessage, 'Virtual football database is unavailable; simulation is disabled.', 'error');
+    elements.vfsEmpty.textContent = 'Virtual Football is temporarily unavailable.';
+    showMessage(elements.vfsMessage, 'Virtual Football is temporarily unavailable.', 'error');
     elements.vfsEvents.replaceChildren();
     elements.vfsMatchdayClock.textContent = 'UNAVAILABLE';
     renderLeagueCatalog([]);
@@ -1736,7 +1710,7 @@ function renderOnDemandMatchList() {
   elements.onDemandMatchList.replaceChildren();
   if (!onDemandMatches.length) {
     elements.onDemandMatchList.append(node('p', 'history-empty',
-      'No on-demand matches yet. Start one now to open an event immediately.'));
+      'No matches are available right now.'));
     return;
   }
   for (const match of onDemandMatches) {
@@ -1749,12 +1723,13 @@ function renderOnDemandMatchList() {
     const teams = node('strong', 'on-demand-match-card-score',
       `${match.homeTeam} ${match.homeGoals} – ${match.awayGoals} ${match.awayTeam}`);
     const details = node('span', 'on-demand-match-card-details',
-      `${match.participantCount}/2 players · ${match.status === 'RUNNING' ? 'Started instantly' : 'Completed'}`);
+      `${match.participantCount}/2 players · ${match.status === 'RUNNING' ? 'In play' : 'Full time'}`);
     const button = node('button', 'button button-outline on-demand-match-action',
-      match.participantSide ? 'Open match' : match.canJoin ? 'Join match' : 'View result');
+      match.participantSide ? 'Watch match' : match.canJoin ? 'Join match' : 'Watch match');
     button.type = 'button';
     button.addEventListener('click', () => {
       selectedOnDemandMatchId = match.matchId;
+      setOnDemandView('watch');
       renderOnDemandFootball();
       if (match.participantSide || !match.canJoin) {
         return;
@@ -1764,6 +1739,76 @@ function renderOnDemandMatchList() {
     });
     card.append(heading, teams, details, button);
     elements.onDemandMatchList.append(card);
+  }
+}
+
+function setOnDemandView(view) {
+  if (!['watch', 'scores'].includes(view)) return;
+  onDemandView = view;
+  elements.onDemandWatchView.hidden = view !== 'watch';
+  elements.onDemandScoresView.hidden = view !== 'scores';
+  for (const button of elements.onDemandViewTabs) {
+    button.setAttribute('aria-pressed', String(button.dataset.onDemandView === view));
+  }
+}
+
+function renderOnDemandScores() {
+  elements.onDemandScoresList.replaceChildren();
+  if (!onDemandMatches.length) {
+    elements.onDemandScoresList.append(node('p', 'history-empty',
+      'No scores are available right now.'));
+    return;
+  }
+
+  for (const match of onDemandMatches) {
+    const card = node('article', 'on-demand-score-card');
+    const heading = node('div', 'on-demand-score-heading');
+    heading.append(
+      node('span', 'on-demand-score-league', match.leagueName),
+      node('span', 'vfs-live-tag', match.status === 'RUNNING' ? 'LIVE' : 'FULL TIME')
+    );
+    const scoreboard = node('div', 'on-demand-score-summary');
+    scoreboard.append(
+      node('strong', '', match.homeTeam),
+      node('b', '', `${match.homeGoals} – ${match.awayGoals}`),
+      node('strong', '', match.awayTeam)
+    );
+    card.append(heading, scoreboard);
+
+    const goals = (Array.isArray(match.actions) ? match.actions : [])
+      .filter((action) => action.outcome === 'GOAL')
+      .slice()
+      .reverse();
+    const goalList = node('div', 'on-demand-goal-list');
+    if (!goals.length) {
+      goalList.append(node('p', 'on-demand-no-goals', 'No goals scored yet.'));
+    } else {
+      for (const goal of goals) {
+        const elapsed = Math.max(0,
+          Date.parse(goal.createdAt) - Date.parse(match.startedAt));
+        const minute = Number.isFinite(elapsed)
+          ? `${Math.floor(elapsed / 60_000) + 1}′`
+          : '—';
+        const team = goal.side === 'HOME' ? match.homeTeam : match.awayTeam;
+        const row = node('div', 'on-demand-goal-row');
+        row.append(
+          node('span', 'on-demand-goal-minute', minute),
+          node('strong', '', team),
+          node('span', '', `#${goal.playerNumber}`)
+        );
+        goalList.append(row);
+      }
+    }
+    const watchButton = node('button', 'button button-outline on-demand-match-action',
+      match.status === 'RUNNING' ? 'Watch match' : 'View match');
+    watchButton.type = 'button';
+    watchButton.addEventListener('click', () => {
+      selectedOnDemandMatchId = match.matchId;
+      setOnDemandView('watch');
+      renderOnDemandFootball();
+    });
+    card.append(goalList, watchButton);
+    elements.onDemandScoresList.append(card);
   }
 }
 
@@ -1785,11 +1830,13 @@ function renderOnDemandClock(match) {
 
 function renderOnDemandFootball() {
   renderOnDemandMatchList();
+  renderOnDemandScores();
+  setOnDemandView(onDemandView);
   const match = onDemandMatches.find((entry) => entry.matchId === selectedOnDemandMatchId) ?? null;
   elements.onDemandCurrentMatch.hidden = !match;
   elements.onDemandArenaStatus.textContent = `${onDemandMatches.filter((entry) =>
     entry.status === 'RUNNING'
-  ).length} LIVE · SERVER`;
+  ).length} LIVE`;
   if (!match) {
     elements.onDemandJoin.hidden = true;
     elements.onDemandActionForm.hidden = true;
@@ -1836,14 +1883,14 @@ async function refreshOnDemandFootball() {
     }
     renderOnDemandFootball();
     if (!authToken) {
-      showMessage(elements.onDemandMessage, 'Sign in with a verified account to start or join a match.');
+      showMessage(elements.onDemandMessage,
+        'Sign in to start or join a match. Live matches and scores are available to browse.');
     } else if (!onDemandMatches.length) {
-      showMessage(elements.onDemandMessage, 'Choose a league and start a match instantly. No scheduled countdown is used.');
+      showMessage(elements.onDemandMessage, 'No matches are available right now. Start one when you’re ready.');
     }
   } catch (error) {
     console.error('[CLIENT] On-demand football refresh failed.', error);
-    showMessage(elements.onDemandMessage,
-      error.message || 'On-demand events are temporarily unavailable.', 'error');
+    showMessage(elements.onDemandMessage, 'On-Demand Football is temporarily unavailable.', 'error');
     elements.onDemandArenaStatus.textContent = 'UNAVAILABLE';
   } finally {
     onDemandPolling = false;
@@ -1865,9 +1912,8 @@ async function startOnDemandMatch(event) {
       idempotencyKey: setIdempotencyKey()
     });
     selectedOnDemandMatchId = result.match.matchId;
-    showMessage(elements.onDemandMessage,
-      'Match started on the server immediately. The live clock has no pre-match countdown.',
-      'success');
+    setOnDemandView('watch');
+    showMessage(elements.onDemandMessage, 'Match started.', 'success');
     await refreshOnDemandFootball();
   } catch (error) {
     console.error('[CLIENT] Could not start on-demand football match.', error);
@@ -1891,7 +1937,8 @@ async function joinOnDemandMatch(matchId) {
       result.match,
       ...onDemandMatches.filter((match) => match.matchId !== result.match.matchId)
     ];
-    showMessage(elements.onDemandMessage, 'You joined the away side. The match is already live.', 'success');
+    setOnDemandView('watch');
+    showMessage(elements.onDemandMessage, 'You joined the away side.', 'success');
     renderOnDemandFootball();
   } catch (error) {
     console.error('[CLIENT] Could not join on-demand football match.', error);
@@ -2004,12 +2051,12 @@ function isWinningWager(wager) {
   return String(wager.status ?? '').toUpperCase() === 'WON';
 }
 
-function renderWagerTicket(wager, compact = false) {
+function renderWagerTicket(wager) {
   const status = String(wager.status ?? 'OPEN').replaceAll('_', ' ');
   const won = isWinningWager(wager);
   const card = node(
     'details',
-    `ticket-card ${compact ? 'rail-ticket-card' : 'module-wager-card'}${won ? ' ticket-won' : ''}`
+    `ticket-card module-wager-card${won ? ' ticket-won' : ''}`
   );
   card.dataset.wagerId = wager.wager_id;
 
@@ -2084,27 +2131,6 @@ function renderWagerHistory() {
       target.append(renderWagerTicket(wager));
     }
   }
-  renderAviatorActivity();
-  renderRailWagerHistory();
-}
-
-function renderRailWagerHistory() {
-  elements.railBetHistoryList.replaceChildren();
-  if (!authToken) {
-    elements.railBetHistoryList.append(node('p', 'history-empty', 'Sign in to see your wagers.'));
-    return;
-  }
-  const historyType = activeHistoryType();
-  const wagers = (historyType ? wagerHistory[historyType] : [])
-    .sort((left, right) => Date.parse(right.placed_at) - Date.parse(left.placed_at))
-    .slice(0, 5);
-  if (!wagers.length) {
-    elements.railBetHistoryList.append(node('p', 'history-empty', 'No wagers yet. Placed tickets appear here.'));
-    return;
-  }
-  for (const wager of wagers) {
-    elements.railBetHistoryList.append(renderWagerTicket(wager, true));
-  }
 }
 
 async function refreshWagerHistory(type) {
@@ -2134,7 +2160,6 @@ async function refreshWagerHistory(type) {
   } catch (error) {
     console.error('[CLIENT] Wager history refresh failed.', error);
     target.replaceChildren(node('p', 'history-empty', 'Wager history could not be loaded. Please refresh.'));
-    renderRailWagerHistory();
   }
 }
 
@@ -2158,6 +2183,12 @@ function signedMoney(value) {
 
 function renderLedgerHistory() {
   elements.ledgerHistory.replaceChildren();
+  const pageCount = Math.max(1, Math.ceil(ledgerEntries.length / ledgerPageSize));
+  ledgerPage = Math.min(ledgerPage, pageCount - 1);
+  elements.ledgerEntryCount.textContent = String(ledgerEntries.length);
+  elements.ledgerPageStatus.textContent = `Page ${ledgerPage + 1} of ${pageCount}`;
+  elements.ledgerPrevious.disabled = !authToken || ledgerPage === 0;
+  elements.ledgerNext.disabled = !authToken || ledgerPage >= pageCount - 1;
   if (!authToken) {
     const row = node('tr');
     const message = node('td', 'history-empty', 'Sign in to see ledger activity.');
@@ -2174,7 +2205,11 @@ function renderLedgerHistory() {
     elements.ledgerHistory.append(row);
     return;
   }
-  for (const entry of ledgerEntries) {
+  const pageEntries = ledgerEntries.slice(
+    ledgerPage * ledgerPageSize,
+    (ledgerPage + 1) * ledgerPageSize
+  );
+  for (const entry of pageEntries) {
     const label = String(entry.entry_type ?? 'ACCOUNT_ACTIVITY').replaceAll('_', ' ');
     const reference = entry.withdrawal_id
       ? `${entry.withdrawal_id.slice(0, 8)} · ${String(entry.withdrawal_status).replaceAll('_', ' ')}`
@@ -2196,6 +2231,7 @@ function renderLedgerHistory() {
 async function refreshLedger() {
   if (!authToken) {
     ledgerEntries = [];
+    ledgerPage = 0;
     renderLedgerHistory();
     return;
   }
@@ -2395,7 +2431,6 @@ function updateClock() {
     timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
   });
   elements.serverClock.textContent = text;
-  elements.railClock.textContent = text;
   if (currentRound?.status === 'BETTING' && currentRound.bettingClosesAt) {
     const remaining = Date.parse(currentRound.bettingClosesAt) - (Date.now() + serverClockOffset);
     const countdown = countdownText(currentRound.bettingClosesAt);
@@ -2409,35 +2444,41 @@ function updateClock() {
   }
 }
 
-function setRightRailTab(tab) {
-  const isBetslip = tab === 'betslip';
-  elements.railTabBetslip.classList.toggle('active', isBetslip);
-  elements.railTabMyBets.classList.toggle('active', !isBetslip);
-  elements.railTabBetslip.setAttribute('aria-selected', String(isBetslip));
-  elements.railTabMyBets.setAttribute('aria-selected', String(!isBetslip));
-  elements.singleSlip.hidden = !isBetslip;
-  elements.myBetsRail.hidden = isBetslip;
-}
-
 function showSelectionInSlip() {
-  setRightRailTab('betslip');
+  const form = selectedSlipType === 'vfs' ? elements.vfsForm : elements.footballForm;
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function setActiveView(view, selectedLink = null) {
   if (view === 'bets') view = 'account';
+  const previousView = activeView;
   activeView = view;
   for (const section of document.querySelectorAll('[data-view-membership]')) {
     const memberships = section.dataset.viewMembership.split(/\s+/);
     section.hidden = !memberships.includes(activeView);
   }
-  elements.rightRail.hidden = !['markets', 'sports', 'live', 'vfs'].includes(activeView);
-  setRightRailTab('betslip');
+  if (activeView === 'vfs' && selectedSlipType === 'football') {
+    selectedMarket = null;
+    elements.selectedMarket.textContent = 'Choose a market to build your slip.';
+    elements.footballOdds.textContent = '—';
+    selectSlipType('none');
+  } else if (['markets', 'sports', 'live'].includes(activeView) &&
+      selectedSlipType === 'vfs') {
+    selectedVfsMarkets = [];
+    renderVfsAccumulatorSelections();
+    selectSlipType('none');
+  }
+  if (previousView === 'vfs' && ['markets', 'sports', 'live'].includes(activeView)) {
+    selectedVfsMarkets = [];
+    renderVfsAccumulatorSelections();
+  }
   if (activeView === 'aviator') {
     if (selectedSlipType !== 'aviator') preAviatorSlipType = selectedSlipType;
     selectSlipType('aviator');
   } else if (selectedSlipType === 'aviator') {
     selectSlipType(preAviatorSlipType);
   }
+  selectSlipType(selectedSlipType);
   const navView = ['aviator', 'practice', 'on-demand'].includes(activeView) ? 'arena' : activeView;
   for (const link of document.querySelectorAll('.left-nav .nav-link')) {
     const isSelected = selectedLink
@@ -2518,14 +2559,14 @@ function updateActionState() {
       : wager?.status === 'OPEN'
         ? 'BET PLACED'
         : aviatorCanQueue ? 'QUEUE NEXT FLIGHT' : 'BET';
-    panel.submit.disabled = !serviceOnline || !signedIn || aviatorPlayMode !== 'account' ||
+    panel.submit.disabled = !serviceOnline || !signedIn ||
       (!aviatorBettingOpen && !aviatorCanQueue) || Number(panel.stake.value) <= 0 ||
       (autoMode && Number(panel.autoCashout.value) < 1) || Boolean(wager) || panel.submitting;
     panel.cashout.disabled = !serviceOnline || !signedIn || roundStatus !== 'RUNNING' ||
       !wager || wager.status !== 'OPEN' || Boolean(wager.auto_cashout_x10000);
   }
   elements.withdrawalSubmit.disabled = !serviceOnline || !signedIn ||
-    kycStatus !== 'APPROVED' || withdrawableBalance < 100;
+    kycStatus !== 'APPROVED' || withdrawableBalance < 100 || withdrawalSubmitting;
   elements.profileSave.disabled = !serviceOnline || !signedIn || profileSaving;
   elements.kycSubmit.disabled = !serviceOnline || !signedIn ||
     !accountProfile || kycSubmitting || !['NOT_SUBMITTED', 'REJECTED'].includes(kycStatus);
@@ -2544,7 +2585,7 @@ async function refreshState() {
     console.error('[CLIENT] State refresh failed.', error);
     serviceOnline = false;
     elements.marketAccessMessage.hidden = false;
-    elements.marketAccessMessage.textContent = 'LIVE SERVICE UNAVAILABLE · Wagering is locked until the server reconnects.';
+    elements.marketAccessMessage.textContent = 'Markets are temporarily unavailable.';
     showMessage(elements.accountMessage, 'Live data is temporarily unavailable.');
     marketEvents = [];
     sportCatalog = [];
@@ -2592,7 +2633,7 @@ function connectRoundSocket() {
 }
 
 function setIdempotencyKey() {
-  if (!globalThis.crypto?.randomUUID) throw new Error('Secure requests are unavailable in this browser.');
+  if (!globalThis.crypto?.randomUUID) throw new Error('Secure wager requests are unavailable in this browser.');
   return globalThis.crypto.randomUUID();
 }
 
@@ -2659,7 +2700,7 @@ for (const panel of aviatorPanels) {
     const bettingOpen = round?.status === 'BETTING' && round.bettingClosesAt &&
       Date.parse(round.bettingClosesAt) > Date.now() + serverClockOffset;
     const canQueue = round?.status === 'RUNNING';
-    if (!authToken || aviatorPlayMode !== 'account' || (!bettingOpen && !canQueue) ||
+    if (!authToken || (!bettingOpen && !canQueue) ||
         panel.submitting) return;
     if (getAviatorPanelWager(panel.index)) {
       showMessage(panel.message, 'This panel already has a wager or queued bet.', 'error');
@@ -2716,6 +2757,17 @@ for (const panel of aviatorPanels) {
 
 byId('refresh-state').addEventListener('click', refreshState);
 byId('refresh-ledger').addEventListener('click', refreshLedger);
+elements.ledgerPrevious.addEventListener('click', () => {
+  if (ledgerPage === 0) return;
+  ledgerPage -= 1;
+  renderLedgerHistory();
+});
+elements.ledgerNext.addEventListener('click', () => {
+  const pageCount = Math.max(1, Math.ceil(ledgerEntries.length / ledgerPageSize));
+  if (ledgerPage >= pageCount - 1) return;
+  ledgerPage += 1;
+  renderLedgerHistory();
+});
 document.querySelectorAll('[data-refresh-history]').forEach((button) => {
   button.addEventListener('click', () => void refreshWagerHistory(button.dataset.refreshHistory));
 });
@@ -2736,17 +2788,6 @@ document.querySelectorAll('[data-aviator-mode]').forEach((button) => {
     }
     if (mode === 'auto') panel.autoCashout.focus({ preventScroll: true });
     updateActionState();
-  });
-});
-document.querySelectorAll('[data-aviator-play-mode]').forEach((button) => {
-  button.addEventListener('click', () => {
-    aviatorPlayMode = button.dataset.aviatorPlayMode;
-    for (const modeButton of document.querySelectorAll('[data-aviator-play-mode]')) {
-      const active = modeButton.dataset.aviatorPlayMode === aviatorPlayMode;
-      modeButton.classList.toggle('active', active);
-      modeButton.setAttribute('aria-pressed', String(active));
-    }
-    renderFlight(currentRound);
   });
 });
 elements.vfsLeagueSelect.addEventListener('change', () => {
@@ -2784,10 +2825,10 @@ elements.vfsPlaceBet.addEventListener('click', () => {
   }
   selectSlipType('vfs');
   showSelectionInSlip();
-  elements.rightRail.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  elements.vfsForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
   if (Number(elements.vfsStake.value) <= 0) {
     elements.vfsStake.focus({ preventScroll: true });
-    showMessage(elements.vfsWagerMessage, 'Enter your stake in the bet slip, then press PLACE BET.', 'error');
+    showMessage(elements.vfsWagerMessage, 'Enter your stake below to place this wager.', 'error');
     return;
   }
   elements.vfsForm.requestSubmit();
@@ -2806,6 +2847,9 @@ document.querySelector('[data-practice-back]').addEventListener('click', () => {
 elements.onDemandDistance.addEventListener('input', () => {
   elements.onDemandDistanceValue.value = `${elements.onDemandDistance.value} m`;
 });
+for (const button of elements.onDemandViewTabs) {
+  button.addEventListener('click', () => setOnDemandView(button.dataset.onDemandView));
+}
 elements.onDemandStartForm.addEventListener('submit', startOnDemandMatch);
 elements.onDemandJoin.addEventListener('click', () => {
   if (selectedOnDemandMatchId) void joinOnDemandMatch(selectedOnDemandMatchId);
@@ -2883,18 +2927,6 @@ document.querySelectorAll('[data-market-filter]').forEach((button) => {
     renderEventViews();
   });
 });
-elements.railTabBetslip.addEventListener('click', () => setRightRailTab('betslip'));
-elements.railTabMyBets.addEventListener('click', () => {
-  setRightRailTab('my-bets');
-  const type = activeHistoryType();
-  if (type) void refreshWagerHistory(type);
-});
-document.querySelectorAll('[data-aviator-activity-tab]').forEach((button) => {
-  button.addEventListener('click', () => {
-    aviatorActivityTab = button.dataset.aviatorActivityTab;
-    renderAviatorActivity();
-  });
-});
 elements.profileForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!authToken || profileSaving) return;
@@ -2914,7 +2946,7 @@ elements.profileForm.addEventListener('submit', async (event) => {
       method: 'PUT',
       body: profile
     });
-    if (result.saved !== true) throw new Error('The server did not confirm that your profile was saved.');
+    if (result.saved !== true) throw new Error('Your profile could not be saved. Please try again.');
     if (auth?.currentUser?.uid !== user.uid) return;
     accountProfile = {
       ...profile,
@@ -2959,7 +2991,7 @@ elements.kycForm.addEventListener('submit', async (event) => {
     );
     if (auth?.currentUser?.uid !== user.uid) return;
     if (submission?.status !== 'PENDING' || typeof submission.submissionId !== 'string') {
-      throw new Error('The server did not confirm the submission status. Refresh your account before retrying.');
+      throw new Error('Your submission status is unavailable. Refresh your account before trying again.');
     }
     renderKycStatus(submission.status);
     elements.kycForm.reset();
@@ -2975,6 +3007,7 @@ elements.kycForm.addEventListener('submit', async (event) => {
 });
 elements.withdrawalForm.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (withdrawalSubmitting) return;
   if (!authToken) {
     showMessage(elements.withdrawalMessage, 'Sign in with a verified account to request a withdrawal.', 'error');
     return;
@@ -2989,12 +3022,20 @@ elements.withdrawalForm.addEventListener('submit', async (event) => {
     showMessage(elements.withdrawalMessage, 'Enter a valid withdrawal of at least $100.00.', 'error');
     return;
   }
+  withdrawalSubmitting = true;
+  updateActionState();
   try {
+    const retry = await getWithdrawalRetryKey(amount, destinationAddress);
     const result = await request('/api/wallet/withdraw', {
       method: 'POST',
       body: { amount, destinationAddress },
-      idempotencyKey: setIdempotencyKey()
+      idempotencyKey: retry.key
     });
+    try {
+      clearWithdrawalRetryKey(retry);
+    } catch (error) {
+      console.error('[CLIENT] Withdrawal retry state could not be cleared.', error);
+    }
     const withdrawal = result.withdrawal;
     showMessage(
       elements.withdrawalMessage,
@@ -3005,6 +3046,9 @@ elements.withdrawalForm.addEventListener('submit', async (event) => {
     await refreshState();
   } catch (error) {
     showMessage(elements.withdrawalMessage, error.message || 'Withdrawal request could not be queued.', 'error');
+  } finally {
+    withdrawalSubmitting = false;
+    updateActionState();
   }
 });
 elements.vfsSignIn.addEventListener('click', () => {
@@ -3056,7 +3100,7 @@ function setAuthDialogMode(mode) {
 
 function openAuthDialog(mode = 'login') {
   if (!auth) {
-    showMessage(elements.accountMessage, 'Sign-in is still loading or unavailable. Please try again shortly.', 'error');
+    showMessage(elements.accountMessage, 'Sign-in is temporarily unavailable. Please try again shortly.', 'error');
     return;
   }
   setAuthDialogMode(mode);
@@ -3066,37 +3110,30 @@ function openAuthDialog(mode = 'login') {
 
 function firebaseAuthErrorMessage(error, mode) {
   const code = error?.code;
-  const explain = (message) =>
-    `${message}${typeof code === 'string' ? ` [${code}]` : ''}`;
   if (code === 'auth/operation-not-allowed') {
-    return explain(mode === 'google'
-      ? 'Google sign-in is not enabled in Firebase Authentication.'
-      : 'Email/password sign-in is not enabled in Firebase Authentication.');
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return explain(
-      `Add ${window.location.hostname} in Firebase Authentication → Settings → Authorized domains.`
-    );
+    return 'This sign-in method is currently unavailable.';
   }
   if (code === 'auth/invalid-api-key' || code === 'auth/api-key-not-valid') {
-    return explain('The Firebase Web API key is invalid for this project. Check the deployed client configuration.');
+    return 'Sign-in is temporarily unavailable.';
   }
-  if (code === 'auth/email-already-in-use') return explain('An account already uses this email. Log in instead.');
-  if (code === 'auth/invalid-email') return explain('Enter a valid email address.');
-  if (code === 'auth/weak-password') return explain('Choose a stronger password with at least 6 characters.');
+  if (code === 'auth/email-already-in-use') return 'An account already uses this email. Log in instead.';
+  if (code === 'auth/invalid-email') return 'Enter a valid email address.';
+  if (code === 'auth/weak-password') return 'Choose a stronger password with at least 6 characters.';
   if (code === 'auth/invalid-credential' || code === 'auth/user-not-found' ||
-      code === 'auth/wrong-password') return explain('Email or password is incorrect.');
-  if (code === 'auth/too-many-requests') return explain('Too many attempts. Wait a few minutes and try again.');
-  if (code === 'auth/network-request-failed') return explain('Firebase could not be reached. Check the network and try again.');
-  return explain(mode === 'signup'
+      code === 'auth/wrong-password') return 'Email or password is incorrect.';
+  if (code === 'auth/too-many-requests') return 'Too many attempts. Please wait a few minutes and try again.';
+  if (code === 'auth/network-request-failed' || code === 'auth/unauthorized-domain') {
+    return 'Sign-in is temporarily unavailable. Please try again later.';
+  }
+  return mode === 'signup'
     ? 'Could not create the account. Check your details and try again.'
-    : 'Could not sign in. Check your details and try again.');
+    : 'Could not sign in. Check your details and try again.';
 }
 
 async function startGoogleSignIn(isAccountCreation = false) {
   if (!auth || authRequestInProgress) {
     if (authRequestInProgress) return;
-    showMessage(elements.authDialogMessage, 'Sign-in is unavailable until Firebase finishes loading.', 'error');
+    showMessage(elements.authDialogMessage, 'Sign-in is temporarily unavailable. Please try again shortly.', 'error');
     return;
   }
   accountSignupRequested = isAccountCreation;
@@ -3282,7 +3319,7 @@ async function initializeFirebaseAuth() {
     elements.signIn.disabled = true;
     elements.createAccount.disabled = true;
     elements.authGoogle.disabled = true;
-    showMessage(elements.accountMessage, 'Sign-in is unavailable because Firebase web configuration is missing.');
+    showMessage(elements.accountMessage, 'Sign-in is temporarily unavailable.');
     return;
   }
   try {
@@ -3327,6 +3364,7 @@ async function initializeFirebaseAuth() {
         wagerHistoryLoaded.FOOTBALL = false;
         wagerHistoryLoaded.VFS = false;
         ledgerEntries = [];
+        ledgerPage = 0;
         accountProfile = null;
         accountLoadedUid = null;
         kycStatus = 'NOT_SUBMITTED';
@@ -3354,8 +3392,8 @@ async function initializeFirebaseAuth() {
       showMessage(
         elements.vfsMessage,
         verifiedAccount
-          ? 'Verified account · wagers close when the server countdown reaches zero.'
-          : 'Preview mode · view scheduled rounds and results; sign in to wager.'
+          ? 'Wagers close when the countdown ends.'
+          : 'Browse scheduled rounds and results. Sign in to place a wager.'
       );
       updateVirtualFootballAction();
       showMessage(
@@ -3376,9 +3414,7 @@ async function initializeFirebaseAuth() {
         ]);
       }
       if (tokenError) {
-        showMessage(elements.accountMessage,
-          'Authentication succeeded, but the session token could not be loaded. Sign out and try again.',
-          'error');
+        showMessage(elements.accountMessage, 'Sign-in could not be completed. Please try again.', 'error');
       }
     });
   } catch (error) {
@@ -3386,12 +3422,7 @@ async function initializeFirebaseAuth() {
     elements.signIn.disabled = true;
     elements.createAccount.disabled = true;
     elements.authGoogle.disabled = true;
-    const detail = error?.code ?? error?.name ?? 'unknown-error';
-    showMessage(
-      elements.accountMessage,
-      `Firebase sign-in is temporarily unavailable [${detail}]. Check the deployed Firebase config and browser network.`,
-      'error'
-    );
+    showMessage(elements.accountMessage, 'Sign-in is temporarily unavailable. Please try again later.', 'error');
   }
 }
 
@@ -3424,7 +3455,6 @@ window.setInterval(() => {
 }, 15_000);
 window.setInterval(updateClock, 1000);
 function animatePractice(timestamp) {
-  if (previewMode && activeView === 'aviator') renderFlightPreview(timestamp);
   if (activeView === 'vfs') renderPracticeMatch(timestamp);
   if (activeView === 'on-demand') renderOnDemandActionAnimation(timestamp);
   window.requestAnimationFrame(animatePractice);

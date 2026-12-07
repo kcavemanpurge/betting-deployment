@@ -181,6 +181,7 @@ function AdminApp() {
   const [password, setPassword] = useState('');
   const [authAction, setAuthAction] = useState('');
   const [withdrawals, setWithdrawals] = useState([]);
+  const [withdrawalActivity, setWithdrawalActivity] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [activeQueue, setActiveQueue] = useState('accounts');
   const [withdrawalSearch, setWithdrawalSearch] = useState('');
@@ -188,6 +189,9 @@ function AdminApp() {
   const [accountSearch, setAccountSearch] = useState('');
   const [documentFilter, setDocumentFilter] = useState('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [operationsHealth, setOperationsHealth] = useState(null);
+  const [operationsHealthError, setOperationsHealthError] = useState('');
+  const [operationsRefreshing, setOperationsRefreshing] = useState(false);
   const [realtimeState, setRealtimeState] = useState('Waiting for administrator session');
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushSupported, setPushSupported] = useState(true);
@@ -272,7 +276,10 @@ function AdminApp() {
       setAdminVerified(false);
       setAuthBusy(false);
       setWithdrawals([]);
+      setWithdrawalActivity([]);
       setSubmissions([]);
+      setOperationsHealth(null);
+      setOperationsHealthError('');
       setRealtimeState('Waiting for administrator session');
       setDashboardMessage(null);
       return () => { active = false; };
@@ -280,6 +287,8 @@ function AdminApp() {
 
     setAuthBusy(true);
     setAdminVerified(false);
+    setOperationsHealth(null);
+    setOperationsHealthError('');
     setDashboardMessage(null);
     (async () => {
       try {
@@ -302,8 +311,9 @@ function AdminApp() {
     if (!user) return null;
     setRefreshing(true);
     try {
-      const [withdrawalPayload, kycPayload] = await Promise.all([
+      const [withdrawalPayload, activityPayload, kycPayload] = await Promise.all([
         adminRequest(user, '/api/admin/withdrawals/pending'),
+        adminRequest(user, '/api/admin/withdrawals/activity'),
         adminRequest(user, '/api/admin/kyc/pending')
       ]);
       const nextWithdrawals = Array.isArray(withdrawalPayload?.withdrawals)
@@ -312,7 +322,11 @@ function AdminApp() {
       const nextSubmissions = Array.isArray(kycPayload?.submissions)
         ? kycPayload.submissions
         : [];
+      const nextActivity = Array.isArray(activityPayload?.withdrawals)
+        ? activityPayload.withdrawals
+        : [];
       setWithdrawals(nextWithdrawals);
+      setWithdrawalActivity(nextActivity);
       setSubmissions(nextSubmissions);
       setDashboardMessage((current) => current?.kind === 'error' ? null : current);
 
@@ -328,7 +342,11 @@ function AdminApp() {
           setDashboardMessage({ kind: 'error', text: 'That request is no longer awaiting review.' });
         }
       }
-      return { withdrawals: nextWithdrawals, submissions: nextSubmissions };
+      return {
+        withdrawals: nextWithdrawals,
+        activity: nextActivity,
+        submissions: nextSubmissions
+      };
     } catch (error) {
       setDashboardMessage({ kind: 'error', text: error.message || 'Review queues could not be loaded.' });
       return null;
@@ -337,9 +355,30 @@ function AdminApp() {
     }
   }, [user]);
 
+  const refreshOperationsHealth = useCallback(async () => {
+    if (!user) return;
+    setOperationsRefreshing(true);
+    try {
+      const payload = await adminRequest(user, '/api/admin/operations/health');
+      setOperationsHealth(payload);
+      setOperationsHealthError('');
+    } catch (error) {
+      setOperationsHealthError(error.message || 'Operations health could not be loaded.');
+    } finally {
+      setOperationsRefreshing(false);
+    }
+  }, [user]);
+
   useEffect(() => {
     if (adminVerified) void refreshQueues();
   }, [adminVerified, refreshQueues]);
+
+  useEffect(() => {
+    if (!adminVerified) return undefined;
+    void refreshOperationsHealth();
+    const timer = window.setInterval(() => void refreshOperationsHealth(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [adminVerified, refreshOperationsHealth]);
 
   useEffect(() => {
     if (!adminVerified) return undefined;
@@ -452,6 +491,18 @@ function AdminApp() {
     ], accountSearch) &&
     (documentFilter === 'all' || submission.documentType === documentFilter)
   ), [submissions, accountSearch, documentFilter]);
+
+  const visibleWithdrawalActivity = useMemo(() => withdrawalActivity.filter((withdrawal) =>
+    matchesSearch([
+      withdrawal.displayName,
+      withdrawal.email,
+      withdrawal.userId,
+      withdrawal.withdrawalId,
+      withdrawal.destinationAddress,
+      withdrawal.dispatchSignature,
+      withdrawal.status
+    ], withdrawalSearch)
+  ), [withdrawalActivity, withdrawalSearch]);
 
   const setAuthError = (error) => {
     setAuthMessage({ kind: 'error', text: error.message || 'Authentication could not be completed.' });
@@ -859,6 +910,82 @@ function AdminApp() {
           <MetricCard label="Live admin alerts" value={realtimeState.includes('connected') ? 'LIVE' : '—'} detail={realtimeState} icon={Activity} tone="emerald" />
         </section>
 
+        <section aria-label="Worker and results health" className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 shadow-xl shadow-black/10 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[.16em] text-cyan-300">Runtime monitoring</p>
+              <h2 className="mt-1 text-base font-bold text-white">Database &amp; worker health</h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Results sync and background workers · refreshes every 30 seconds
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshOperationsHealth()}
+              disabled={operationsRefreshing}
+              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-wait disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${operationsRefreshing ? 'animate-spin' : ''}`} /> Check now
+            </button>
+          </div>
+          {operationsHealthError ? (
+            <p role="alert" className="mt-4 rounded-lg border border-rose-400/25 bg-rose-400/10 px-3 py-2 text-xs text-rose-200">
+              {operationsHealthError}
+            </p>
+          ) : operationsHealth ? (
+            <>
+              <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800 pb-3 text-xs">
+                <span className={`font-bold uppercase tracking-wide ${operationsHealth.database?.status === 'healthy' ? 'text-emerald-300' : 'text-rose-300'}`}>
+                  PostgreSQL: {operationsHealth.database?.status || 'unknown'}
+                  {typeof operationsHealth.database?.latencyMs === 'number' && ` · ${operationsHealth.database.latencyMs} ms`}
+                </span>
+                <span className={`font-bold uppercase tracking-wide ${operationsHealth.status === 'healthy' ? 'text-emerald-300' : 'text-amber-200'}`}>
+                  System: {operationsHealth.status || 'unknown'}
+                </span>
+                <span className="text-slate-500">Checked {formatDate(operationsHealth.checkedAt)}</span>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {(operationsHealth.workers || []).map((worker) => {
+                  const tone = worker.state === 'HEALTHY'
+                    ? 'text-emerald-300'
+                    : worker.state === 'DEGRADED' || worker.state === 'DISABLED'
+                      ? 'text-amber-200'
+                      : 'text-slate-300';
+                  const workerLabel = {
+                    'aviator-rounds': 'Aviator rounds',
+                    'sports-feed': 'Sports odds feed',
+                    'sports-results': 'Sports results sync',
+                    'virtual-football': 'Virtual football',
+                    'withdrawal-dispatch': 'Approved withdrawal dispatch'
+                  }[worker.name] || worker.name;
+                  return (
+                    <article key={worker.name} className="rounded-lg border border-slate-800 bg-slate-950/45 p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-slate-100">{workerLabel}</h3>
+                        <span className={`text-[10px] font-extrabold uppercase tracking-wide ${tone}`}>{worker.state}</span>
+                      </div>
+                      <p className="mt-2 text-[10px] text-slate-500">
+                        Heartbeat: {worker.lastHeartbeatAt ? formatDate(worker.lastHeartbeatAt) : 'Not yet recorded'}
+                        <span className="text-slate-700"> · </span>
+                        Last success: {worker.lastSuccessAt ? formatDate(worker.lastSuccessAt) : 'Not yet recorded'}
+                      </p>
+                      {worker.lastFailureAt && (
+                        <p className="mt-1 text-[10px] text-amber-200">
+                          Last failure: {formatDate(worker.lastFailureAt)}
+                          {worker.lastErrorType ? ` · ${worker.lastErrorType}` : ''}
+                          {worker.consecutiveFailures > 0 ? ` · ${worker.consecutiveFailures} consecutive` : ''}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <p className="mt-4 text-xs text-slate-400">Loading database and worker status…</p>
+          )}
+        </section>
+
         <MessageBanner message={dashboardMessage} onDismiss={() => setDashboardMessage(null)} />
 
         <section className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60 shadow-xl shadow-black/10">
@@ -1017,6 +1144,71 @@ function AdminApp() {
               <p className="border-t border-slate-800 px-4 py-3 text-[11px] leading-relaxed text-slate-500">
                 <strong className="text-slate-300">Payout controls:</strong> Approval queues a transfer for the payout worker; it is not proof of on-chain payment. Independently verify identity and destination details.
               </p>
+              <section aria-labelledby="withdrawal-activity-title" className="border-t border-slate-800">
+                <div className="flex flex-wrap items-end justify-between gap-2 px-4 pt-5 sm:px-5">
+                  <div>
+                    <h2 id="withdrawal-activity-title" className="text-sm font-bold text-white">Dispatch activity</h2>
+                    <p className="mt-1 text-[11px] text-slate-500">Follow approved requests through broadcast, confirmation, rejection, or failure.</p>
+                  </div>
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    Showing {visibleWithdrawalActivity.length} of {withdrawalActivity.length}
+                  </span>
+                </div>
+                <div className="space-y-2 p-3 sm:p-4" aria-live="polite">
+                  {visibleWithdrawalActivity.length ? visibleWithdrawalActivity.map((withdrawal) => {
+                    const failed = withdrawal.status === 'FAILED' || withdrawal.status === 'REJECTED';
+                    const confirmed = withdrawal.status === 'CONFIRMED' || withdrawal.status === 'DISPATCHED';
+                    const statusTone = failed
+                      ? 'border-rose-400/25 bg-rose-400/10 text-rose-200'
+                      : confirmed
+                        ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-200'
+                        : 'border-cyan-400/25 bg-cyan-400/10 text-cyan-100';
+                    const lastActivity = withdrawal.confirmedAt || withdrawal.broadcastAt ||
+                      withdrawal.approvedAt || withdrawal.rejectedAt || withdrawal.createdAt;
+                    return (
+                      <article key={withdrawal.withdrawalId} className="grid gap-3 rounded-lg border border-slate-800 bg-slate-950/45 p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`rounded-full border px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${statusTone}`}>
+                              {String(withdrawal.status).replaceAll('_', ' ')}
+                            </span>
+                            <span className="text-xs font-bold tabular-nums text-emerald-200">{formatMoney(withdrawal.amount)} USDT</span>
+                            <span className="text-[10px] text-slate-500">{formatDate(lastActivity)}</span>
+                          </div>
+                          <p className="mt-2 truncate text-xs font-semibold text-slate-200">
+                            {withdrawal.displayName || withdrawal.email || withdrawal.userId}
+                            <span className="ml-2 font-normal text-slate-500">to {shortenAddress(withdrawal.destinationAddress)}</span>
+                          </p>
+                          <p className="mt-1 break-all font-mono text-[10px] text-slate-600">{withdrawal.withdrawalId}</p>
+                          {withdrawal.dispatchError && (
+                            <p className="mt-2 break-words text-xs text-amber-200">Dispatch note: {withdrawal.dispatchError}</p>
+                          )}
+                          {withdrawal.rejectionReason && (
+                            <p className="mt-2 break-words text-xs text-rose-200">Rejection reason: {withdrawal.rejectionReason}</p>
+                          )}
+                        </div>
+                        {withdrawal.dispatchSignature && (
+                          <a
+                            href={`https://explorer.solana.com/tx/${encodeURIComponent(withdrawal.dispatchSignature)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 text-[10px] font-semibold text-cyan-200 hover:border-cyan-400/40 hover:bg-cyan-400/5"
+                          >
+                            View transaction <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </article>
+                    );
+                  }) : (
+                    <div className="rounded-lg border border-dashed border-slate-700 px-5 py-7 text-center">
+                      <p className="text-sm font-semibold text-slate-300">
+                        {withdrawalActivity.length ? 'No activity matches this search.' : 'No approved or completed withdrawals yet.'}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">Once a request leaves manual review, its dispatch status and transaction link will appear here.</p>
+                    </div>
+                  )}
+                </div>
+              </section>
             </div>
           )}
         </section>
