@@ -77,6 +77,9 @@
       <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFL</small></a>
       <a class="nav-link" href="#on-demand-vfs" data-open-view="on-demand"><span>◉</span>On-Demand VFL</a>
       <a class="nav-link" href="#aviator" data-open-view="aviator"><span>✈</span>Aviator</a>
+      <a class="nav-link" href="#voltors-2" data-open-view="voltors-2"><span>V2</span>Voters 2</a>
+      <a class="nav-link" href="#international-football" data-open-view="international-football"><span>◎</span>International Football</a>
+      <a class="nav-link" href="#spin-machine" data-open-view="spin-machine"><span>◉</span>Spin Machine</a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
       <a class="nav-link" href="#account" data-view="account"><span>♙</span>My Bets &amp; Account</a>
     </aside>
@@ -87,7 +90,7 @@
           <div>
             <p class="eyebrow">SOVEREIGN BETS · GAME ARENA</p>
             <h1 id="hub-title">One arena. Every way to play.</h1>
-            <p class="subhead">Browse live sports, virtual football, and instant-start matches.</p>
+            <p class="subhead">Five game spaces, with scheduled and instant-start VFL together in one place.</p>
             <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
           </div>
         </div>
@@ -100,14 +103,93 @@
             <span class="hub-card-icon">✈</span><small>GAME ARENA</small><strong>Aviator Flight</strong>
             <span>Follow live flights and manage your wagers.</span><b>Enter flight arena →</b>
           </a>
-          <a class="hub-card" href="#virtual-football" data-open-view="vfs">
-            <span class="hub-card-icon">⚽</span><small>SIMULATED EVENTS</small><strong>Virtual Football</strong>
-            <span>Follow scheduled fixtures, scores, and standings.</span><b>Open VFS matchday →</b>
+          <article class="hub-card hub-card-vfl">
+            <span class="hub-card-icon">⚽</span><small>VIRTUAL FOOTBALL</small><strong>VFL Matchday</strong>
+            <span>Browse scheduled fixtures or start a match on demand.</span>
+            <div class="hub-card-actions">
+              <a class="hub-card-action" href="#virtual-football" data-open-view="vfs">Scheduled matches →</a>
+              <a class="hub-card-action" href="#on-demand-vfs" data-open-view="on-demand">On-demand VFL →</a>
+            </div>
+          </article>
+          <a class="hub-card" href="#voltors-2" data-open-view="voltors-2">
+            <span class="hub-card-icon">V2</span><small>GAME PREVIEW · WAGERING OFF</small><strong>Voters 2</strong>
+            <span>Game space reserved for the requested Voters 2 experience.</span><b>Open preview →</b>
           </a>
-          <a class="hub-card" href="#on-demand-vfs" data-open-view="on-demand">
-            <span class="hub-card-icon">⚽</span><small>INSTANT-START MATCHES</small><strong>On-demand Virtual Football</strong>
-            <span>Start a match now or join an active event.</span><b>Enter the on-demand arena →</b>
+          <a class="hub-card" href="#international-football" data-open-view="international-football">
+            <span class="hub-card-icon">◎</span><small>INTERNATIONAL FIXTURES · FEED PENDING</small><strong>International Football</strong>
+            <span>Champions League, Europa, Club World Cup, and Nations League.</span><b>Open tournament lobby →</b>
           </a>
+          <a class="hub-card" href="#spin-machine" data-open-view="spin-machine">
+            <span class="hub-card-icon">◉</span><small>GAME PREVIEW · WAGERING OFF</small><strong>Spin Machine</strong>
+            <span>A two-wheel game shell, awaiting approved outcomes and rules.</span><b>Open preview →</b>
+          </a>
+        </div>
+      </section>
+
+      <section class="panel arena-module" id="voltors-2" aria-labelledby="voltors-2-title" data-view-membership="voltors-2">
+        <div class="panel-heading">
+          <div><p class="eyebrow">GAME ARENA · PREVIEW</p><h2 id="voltors-2-title">Voters 2</h2></div>
+          <span class="status-chip">WAGERING OFF</span>
+        </div>
+        <div class="arena-module-intro">
+          <div class="arena-module-mark" aria-hidden="true">V2</div>
+          <div>
+            <h3>Game space ready for specification</h3>
+            <p>This preview reserves a place for Voters 2. Play and wagering stay disabled until the exact game rules, verified result source, and settlement process are configured.</p>
+          </div>
+        </div>
+        <div class="arena-module-footer">
+          <span>PREVIEW ONLY · NO WAGERS ACCEPTED</span>
+          <a class="practice-back" href="#market-board" data-open-view="arena">Back to Game Arena</a>
+        </div>
+      </section>
+
+      <section class="panel arena-module" id="international-football" aria-labelledby="international-football-title" data-view-membership="international-football">
+        <div class="panel-heading">
+          <div><p class="eyebrow">VIRTUAL EVENTS · INTERNATIONAL</p><h2 id="international-football-title">International Football</h2></div>
+          <span class="status-chip">FIXTURE FEED PENDING</span>
+        </div>
+        <p class="arena-module-copy">The international-only lobby is reserved for cup and national-team competitions. No fixtures or prices are shown until a verified feed is connected.</p>
+        <div class="competition-list" aria-label="Planned competitions">
+          <span>UEFA Champions League</span>
+          <span>UEFA Europa League</span>
+          <span>FIFA Club World Cup</span>
+          <span>UEFA Nations League</span>
+        </div>
+        <div class="arena-empty-state">
+          <strong>No verified international fixtures yet</strong>
+          <span>Competition identifiers and result settlement must be configured before this lobby can accept wagers.</span>
+        </div>
+        <div class="arena-module-footer">
+          <span>PREVIEW ONLY · NO WAGERS ACCEPTED</span>
+          <a class="practice-back" href="#market-board" data-open-view="arena">Back to Game Arena</a>
+        </div>
+      </section>
+
+      <section class="panel arena-module" id="spin-machine" aria-labelledby="spin-machine-title" data-view-membership="spin-machine">
+        <div class="panel-heading">
+          <div><p class="eyebrow">GAME ARENA · TWO-WHEEL PREVIEW</p><h2 id="spin-machine-title">Spin Machine</h2></div>
+          <span class="status-chip">WAGERING OFF</span>
+        </div>
+        <p class="arena-module-copy">A visual two-wheel layout is in place. Spin controls stay disabled until the symbol set, odds, and outcome verification rules are approved.</p>
+        <div class="spin-machine-preview" role="img" aria-label="Two unconfigured game wheels">
+          <div class="spin-wheel-wrap">
+            <span>WHEEL A</span>
+            <div class="spin-wheel"><i></i></div>
+          </div>
+          <div class="spin-machine-link" aria-hidden="true">×</div>
+          <div class="spin-wheel-wrap">
+            <span>WHEEL B</span>
+            <div class="spin-wheel spin-wheel-alt"><i></i></div>
+          </div>
+        </div>
+        <div class="spin-machine-controls">
+          <button class="button button-primary" type="button" disabled>Spin unavailable</button>
+          <span>Outcomes and settlement are not configured.</span>
+        </div>
+        <div class="arena-module-footer">
+          <span>PREVIEW ONLY · NO WAGERS ACCEPTED</span>
+          <a class="practice-back" href="#market-board" data-open-view="arena">Back to Game Arena</a>
         </div>
       </section>
 
@@ -644,7 +726,7 @@
     <div class="footer-brand"><strong>SOVEREIGN <i>BETS</i></strong><span>Sports, virtual football and live play.</span></div>
     <div class="footer-links">
       <div><strong>SPORTSBOOK</strong><a href="#market-board" data-view="markets">Lobby</a><a href="#live-events" data-view="live">Live events</a><a href="#all-sports" data-view="sports">Upcoming events</a></div>
-      <div><strong>GAMES</strong><a href="#virtual-football" data-view="vfs">Virtual football</a><a href="#on-demand-vfs" data-open-view="on-demand">On-Demand VFL</a><a href="#aviator" data-open-view="aviator">Aviator</a></div>
+      <div><strong>GAMES</strong><a href="#virtual-football" data-view="vfs">Virtual football</a><a href="#on-demand-vfs" data-open-view="on-demand">On-Demand VFL</a><a href="#aviator" data-open-view="aviator">Aviator</a><a href="#voltors-2" data-open-view="voltors-2">Voters 2 preview</a><a href="#international-football" data-open-view="international-football">International Football</a><a href="#spin-machine" data-open-view="spin-machine">Spin Machine preview</a></div>
       <div><strong>ACCOUNT</strong><a href="#account" data-view="account">My Bets &amp; history</a><a href="#account" data-open-view="account">Withdrawals</a></div>
     </div>
   </footer>

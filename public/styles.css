@@ -571,7 +571,7 @@ h2 {
 
 .hub-destinations {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -625,6 +625,219 @@ h2 {
   margin-top: 3px;
   color: var(--cyan);
   font: 8px var(--mono);
+}
+
+.hub-card-vfl {
+  color: var(--text);
+}
+
+.hub-card-actions {
+  margin-top: 3px;
+  display: grid;
+  gap: 7px;
+}
+
+.hub-card-action {
+  color: var(--cyan);
+  font: 8px var(--mono);
+  text-decoration: none;
+}
+
+.hub-card-action:hover,
+.hub-card-action:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.arena-module {
+  display: grid;
+  gap: 16px;
+}
+
+.arena-module-intro {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: linear-gradient(130deg, #121b20, #0d1217);
+}
+
+.arena-module-mark {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #33564a;
+  border-radius: 50%;
+  color: var(--cyan);
+  font: 14px var(--mono);
+}
+
+.arena-module-intro h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.arena-module-intro p,
+.arena-module-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.competition-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.competition-list span {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel-strong);
+  color: var(--text);
+  font: 8px var(--mono);
+}
+
+.arena-empty-state {
+  min-height: 112px;
+  padding: 18px;
+  display: grid;
+  align-content: center;
+  gap: 7px;
+  border: 1px dashed #34434a;
+  border-radius: 4px;
+  background: #0c1116;
+}
+
+.arena-empty-state strong {
+  font-size: 11px;
+}
+
+.arena-empty-state span,
+.spin-machine-controls span {
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.arena-module-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--muted);
+  font: 8px var(--mono);
+}
+
+.spin-machine-preview {
+  min-height: 238px;
+  padding: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(18px, 8vw, 72px);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background:
+    radial-gradient(ellipse at center, #183027 0, #10171b 54%, #0c1116 100%);
+}
+
+.spin-wheel-wrap {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.spin-wheel-wrap > span {
+  color: var(--muted);
+  font: 8px var(--mono);
+  letter-spacing: 0.12em;
+}
+
+.spin-wheel {
+  width: clamp(112px, 21vw, 168px);
+  aspect-ratio: 1;
+  position: relative;
+  border: 5px solid #d5b568;
+  border-radius: 50%;
+  background: conic-gradient(
+    #1b725e 0 45deg,
+    #17232a 45deg 90deg,
+    #245b4e 90deg 135deg,
+    #11191e 135deg 180deg,
+    #1b725e 180deg 225deg,
+    #17232a 225deg 270deg,
+    #245b4e 270deg 315deg,
+    #11191e 315deg
+  );
+  box-shadow: 0 0 24px #31d6a01a, inset 0 0 0 2px #0c1116;
+}
+
+.spin-wheel::before,
+.spin-wheel::after {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  content: "";
+  background: #d5b568;
+  transform: translate(-50%, -50%);
+}
+
+.spin-wheel::before {
+  width: 2px;
+  height: 100%;
+}
+
+.spin-wheel::after {
+  width: 100%;
+  height: 2px;
+}
+
+.spin-wheel i {
+  position: absolute;
+  inset: 34%;
+  z-index: 1;
+  border: 2px solid #d5b568;
+  border-radius: 50%;
+  background: #10171b;
+}
+
+.spin-wheel-alt {
+  transform: rotate(22.5deg);
+  background: conic-gradient(
+    #245b4e 0 45deg,
+    #11191e 45deg 90deg,
+    #1b725e 90deg 135deg,
+    #17232a 135deg 180deg,
+    #245b4e 180deg 225deg,
+    #11191e 225deg 270deg,
+    #1b725e 270deg 315deg,
+    #17232a 315deg
+  );
+}
+
+.spin-machine-link {
+  color: var(--gold);
+  font: 20px var(--mono);
+}
+
+.spin-machine-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.spin-machine-controls .button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 /* Aviator Arena */
@@ -3541,6 +3754,13 @@ h2 {
   }
   .hub-card {
     min-height: 135px;
+  }
+  .spin-machine-preview {
+    padding: 14px 8px;
+    gap: 12px;
+  }
+  .spin-wheel {
+    width: clamp(88px, 30vw, 128px);
   }
   .hub-status-row {
     gap: 8px 12px;

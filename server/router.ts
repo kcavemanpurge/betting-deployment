@@ -2,7 +2,7 @@ import { Router, type ErrorRequestHandler, type Request, type RequestHandler } f
 import express from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { isSupportedVerifiedIdentity } from './authIdentity.js';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { z, ZodError } from 'zod';
 import { AdminPushService } from './adminPushService.js';
 import {
@@ -256,6 +256,11 @@ async function currentPublicRound(pool: Pool): Promise<PublicAviatorRound | null
 const publicErrorHandler: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
   if (error instanceof DomainError) {
     res.status(error.statusCode).json({ error: error.message });
+    return;
+  }
+  if (error && typeof error === 'object' && 'type' in error &&
+      error.type === 'entity.too.large') {
+    res.status(413).json({ error: 'Identity documents must be no larger than 5 MB.' });
     return;
   }
   if (error instanceof ZodError) {
@@ -772,7 +777,8 @@ export function createApiRouter(
     authenticate(verifyToken),
     express.raw({ type: ['application/pdf', 'image/jpeg', 'image/png'], limit: '5mb' }),
     async (req, res, next) => {
-      const client = await pool.connect();
+      let client: PoolClient | undefined;
+      let transactionStarted = false;
       try {
         const identity = identityFrom(req);
         const mimeType = (req.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
@@ -790,7 +796,9 @@ export function createApiRouter(
         }
         const document = encryptKycDocument(req.body);
 
+        client = await pool.connect();
         await client.query('BEGIN');
+        transactionStarted = true;
         await client.query("SELECT pg_advisory_xact_lock(hashtext('kyc:' || $1))", [identity.uid]);
         const profile = await client.query(
           `SELECT 1 FROM account_profiles WHERE firebase_uid = $1 FOR UPDATE`,
@@ -831,15 +839,22 @@ export function createApiRouter(
           ]
         );
         await client.query('COMMIT');
+        transactionStarted = false;
         res.status(201).json({
           submissionId: submission.rows[0]?.submission_id,
           status: submission.rows[0]?.status
         });
       } catch (error) {
-        await client.query('ROLLBACK');
+        if (client && transactionStarted) {
+          try {
+            await client.query('ROLLBACK');
+          } catch (rollbackError) {
+            console.error('[KYC] Submission rollback failed.', rollbackError);
+          }
+        }
         next(error);
       } finally {
-        client.release();
+        client?.release();
       }
     }
   );

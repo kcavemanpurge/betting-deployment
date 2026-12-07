@@ -2512,9 +2512,13 @@ async function uploadKycDocument(file, countryCode, documentType) {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(typeof payload?.error === 'string'
-      ? payload.error
-      : 'Identity document could not be submitted.');
+    if (typeof payload?.error === 'string' &&
+        payload.error !== 'The request could not be completed.') {
+      throw new Error(payload.error);
+    }
+    throw new Error(response.status === 413
+      ? 'Identity documents must be no larger than 5 MB.'
+      : `Identity document could not be submitted (HTTP ${response.status}).`);
   }
   return payload;
 }
