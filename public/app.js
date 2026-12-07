@@ -31,19 +31,18 @@ let kycStatus = 'NOT_SUBMITTED';
 let accountProfile = null;
 let accountLoadedUid = null;
 let accountSignupRequested = false;
-let phoneConfirmationResult = null;
-let phoneRecaptchaVerifier = null;
 let profileSaving = false;
 let kycSubmitting = false;
 let withdrawalSubmitting = false;
 let authRequestInProgress = false;
 let marketEvents = [];
 const expandedEventIds = new Set();
-let activeView = 'arena';
+let activeView = 'markets';
 let sportCatalog = [];
 let selectedSlipType = 'none';
 let preAviatorSlipType = 'none';
 let selectedMarketFilter = 'ALL';
+let selectedSportsCategory = '';
 let favoriteFixtureIds = new Set();
 try {
   const savedFavorites = JSON.parse(localStorage.getItem(FAVORITES_STORAGE_KEY) ?? '[]');
@@ -124,6 +123,7 @@ const elements = {
   favoritesEvents: byId('favorites-events'),
   favoritesCount: byId('favorites-count'),
   favoritesEmpty: byId('favorites-empty'),
+  sportCategoryNav: byId('sport-category-nav'),
   marketsSport: byId('markets-sport'),
   marketsLeague: byId('markets-league'),
   sportsSport: byId('sports-sport'),
@@ -142,6 +142,7 @@ const elements = {
   footballReturn: byId('football-return'),
   vfsForm: byId('vfs-form'),
   vfsSlipEmpty: byId('vfs-slip-empty'),
+  vfsSlipSelectionCount: byId('vfs-slip-selection-count'),
   vfsStake: byId('vfs-stake'),
   vfsSubmit: byId('vfs-submit'),
   vfsWagerMessage: byId('vfs-wager-message'),
@@ -243,9 +244,9 @@ const elements = {
   onDemandPlayer: byId('on-demand-player'),
   onDemandAction: byId('on-demand-action'),
   onDemandDistance: byId('on-demand-distance'),
-  onDemandDistanceValue: byId('on-demand-distance-value'),
   onDemandSubmit: byId('on-demand-submit'),
   onDemandActionMessage: byId('on-demand-action-message'),
+  onDemandLastAction: byId('on-demand-last-action'),
   onDemandActionLog: byId('on-demand-action-log'),
   onDemandFieldPlayers: byId('on-demand-field-players'),
   onDemandMarker: byId('on-demand-player-marker'),
@@ -273,13 +274,6 @@ const elements = {
   authConfirmVerification: byId('auth-confirm-verification'),
   authGoogle: byId('auth-google'),
   authDialogMessage: byId('auth-dialog-message'),
-  authPhoneVerification: byId('auth-phone-verification'),
-  authPhoneNumber: byId('auth-phone-number'),
-  authPhoneCodeLabel: byId('auth-phone-code-label'),
-  authPhoneCode: byId('auth-phone-code'),
-  authPhoneSendCode: byId('auth-phone-send-code'),
-  authPhoneConfirm: byId('auth-phone-confirm'),
-  authRecaptchaContainer: byId('auth-recaptcha-container')
 };
 
 function createPracticePlayers() {
@@ -706,6 +700,7 @@ function selectMarket(market, event) {
 }
 
 function renderSportsAccumulatorSelections() {
+  elements.slipSelectionCount.textContent = String(selectedSportsMarkets.length);
   elements.selectedMarket.replaceChildren(
     node('strong', '', selectedSportsMarkets.length > 1
       ? `SPORTS ACCUMULATOR · ${selectedSportsMarkets.length} LEGS`
@@ -831,13 +826,21 @@ function renderEventCard(event, target, marketFilter = 'ALL') {
     node('strong', '', event.away_team ?? 'Away')
   );
   card.append(topline, teams);
-  const marketOptions = node('div', 'market-options');
   const allMarkets = Array.isArray(event.market_odds) ? event.market_odds : [];
   const markets = allMarkets.filter((market) =>
     market.status === 'OPEN' &&
     (marketFilter === 'ALL' || market.market_key === marketFilter)
   );
-  for (const market of markets) {
+  const primaryMarketKey = marketFilter === 'ALL'
+    ? markets.find((market) => market.market_key === 'MATCH_RESULT')?.market_key ??
+      markets[0]?.market_key
+    : null;
+  const featuredMarkets = marketFilter === 'ALL' && primaryMarketKey
+    ? markets.filter((market) => market.market_key === primaryMarketKey).slice(0, 3)
+    : markets.slice(0, 3);
+  const featuredMarketIds = new Set(featuredMarkets.map((market) => market.market_id));
+  const additionalMarkets = markets.filter((market) => !featuredMarketIds.has(market.market_id));
+  const createMarketOption = (market) => {
     const option = node('button', 'market-option',
       `${visibleMarketLabel(market, event, marketFilter)} · ${formatDecimalOdds(market.odds)}`);
     option.type = 'button';
@@ -848,26 +851,30 @@ function renderEventCard(event, target, marketFilter = 'ALL') {
     )));
     if (!authToken) option.title = 'Sign in to place this wager.';
     option.addEventListener('click', () => selectMarket(market, event));
-    marketOptions.append(option);
-  }
-  const marketDetails = node('details', 'event-market-details');
-  marketDetails.dataset.eventId = event.fixture_id ?? '';
-  marketDetails.open = expandedEventIds.has(marketDetails.dataset.eventId);
-  marketDetails.addEventListener('toggle', () => {
-    if (!marketDetails.dataset.eventId) return;
-    if (marketDetails.open) expandedEventIds.add(marketDetails.dataset.eventId);
-    else expandedEventIds.delete(marketDetails.dataset.eventId);
-  });
-  const summary = node('summary', '',
-    markets.length ? `Open event markets · ${markets.length} selections` : 'Open event · odds unavailable');
-  marketDetails.append(summary);
-  if (markets.length) {
-    marketDetails.append(marketOptions);
+    return option;
+  };
+  if (featuredMarkets.length) {
+    const featuredOptions = node('div', 'market-options featured-market-options');
+    for (const market of featuredMarkets) featuredOptions.append(createMarketOption(market));
+    card.append(featuredOptions);
   } else {
-    marketDetails.append(node('p', 'market-unavailable',
-      'No current odds are available for this event. Check back after the sports feed refreshes.'));
+    card.append(node('p', 'market-unavailable', 'Markets are not available for this event right now.'));
   }
-  card.append(marketDetails);
+  if (additionalMarkets.length) {
+    const marketDetails = node('details', 'event-market-details');
+    marketDetails.dataset.eventId = event.fixture_id ?? '';
+    marketDetails.open = expandedEventIds.has(marketDetails.dataset.eventId);
+    marketDetails.addEventListener('toggle', () => {
+      if (!marketDetails.dataset.eventId) return;
+      if (marketDetails.open) expandedEventIds.add(marketDetails.dataset.eventId);
+      else expandedEventIds.delete(marketDetails.dataset.eventId);
+    });
+    const summary = node('summary', '', `More markets · ${additionalMarkets.length} selections`);
+    const additionalOptions = node('div', 'market-options');
+    for (const market of additionalMarkets) additionalOptions.append(createMarketOption(market));
+    marketDetails.append(summary, additionalOptions);
+    card.append(marketDetails);
+  }
   target.append(card);
 }
 
@@ -935,6 +942,41 @@ function renderHotMatches() {
   }
 }
 
+function renderSportCategoryNav() {
+  const sports = [...new Set([
+    ...sportCatalog.map((entry) => entry.sport),
+    ...marketEvents.map((event) => event.sport)
+  ].filter((sport) => typeof sport === 'string' && sport.trim()))].sort();
+  elements.sportCategoryNav.replaceChildren();
+  if (!sports.length) {
+    elements.sportCategoryNav.append(node('span', 'nav-category-empty',
+      'Sports will appear here when available.'));
+    return;
+  }
+  const allSports = node('button', 'nav-link sport-category-link',
+    'All sports');
+  allSports.type = 'button';
+  allSports.setAttribute('aria-pressed', String(!selectedSportsCategory));
+  allSports.addEventListener('click', () => {
+    selectedSportsCategory = '';
+    setActiveView('sports');
+    window.history.replaceState(null, '', '#all-sports');
+  });
+  elements.sportCategoryNav.append(allSports);
+  for (const sport of sports) {
+    const link = node('button', 'nav-link sport-category-link', sport);
+    link.type = 'button';
+    link.dataset.sportCategory = sport;
+    link.setAttribute('aria-pressed', String(selectedSportsCategory === sport));
+    link.addEventListener('click', () => {
+      selectedSportsCategory = sport;
+      setActiveView('sports');
+      window.history.replaceState(null, '', '#all-sports');
+    });
+    elements.sportCategoryNav.append(link);
+  }
+}
+
 function renderEventViews() {
   const views = [
     {
@@ -976,7 +1018,11 @@ function renderEventViews() {
       ...catalog.map((entry) => entry.sport),
       ...viewEvents.map((event) => event.sport)
     ].filter((value) => typeof value === 'string' && value.length))].sort();
-    setFilterOptions(view.sport, 'All supported sports', supportedSports, view.sport.value);
+    const previousSport = view.name === 'sports' && selectedSportsCategory
+      ? selectedSportsCategory
+      : view.sport.value;
+    setFilterOptions(view.sport, 'All supported sports', supportedSports, previousSport);
+    if (view.name === 'sports') selectedSportsCategory = view.sport.value;
 
     const selectedSport = view.sport.value;
     const supportedLeagues = [...new Set([
@@ -994,15 +1040,14 @@ function renderEventViews() {
       (!view.league.value || event.league === view.league.value)
     );
     view.count.textContent = `${visibleEvents.length} ${view.name === 'live' ? 'ACTIVE' : 'EVENTS'}`;
-    view.empty.textContent = view.name === 'markets' && !visibleEvents.length
-      ? 'No open prices match these filters. Check that ODDS_API_KEY is configured on the API host and that the sports feed has refreshed.'
-      : view.emptyText;
+    view.empty.textContent = view.emptyText;
     view.empty.hidden = visibleEvents.length > 0;
     view.target.replaceChildren();
     for (const event of visibleEvents) {
       renderEventCard(event, view.target, view.name === 'markets' ? selectedMarketFilter : 'ALL');
     }
   }
+  renderSportCategoryNav();
   const favoriteEvents = marketEvents.filter((event) => favoriteFixtureIds.has(event.fixture_id));
   elements.favoritesCount.textContent = `${favoriteEvents.length} EVENTS`;
   elements.favoritesEmpty.hidden = favoriteEvents.length > 0;
@@ -1139,10 +1184,11 @@ function selectVfsMarket(round, market) {
 }
 
 function renderVfsAccumulatorSelections() {
+  elements.vfsSlipSelectionCount.textContent = String(selectedVfsMarkets.length);
   elements.vfsSelectedMarket.replaceChildren(
     node('strong', '', selectedVfsMarkets.length > 1
-      ? `VFS ACCUMULATOR · ${selectedVfsMarkets.length} LEGS`
-      : selectedVfsMarkets[0]?.label ?? 'Choose a VFS outcome during the betting countdown.')
+      ? `VFL ACCUMULATOR · ${selectedVfsMarkets.length} LEGS`
+      : selectedVfsMarkets[0]?.label ?? 'Choose a VFL outcome during the betting countdown.')
   );
   for (const [index, selection] of selectedVfsMarkets.entries()) {
     const row = node('span', 'vfs-selection-row', selection.label);
@@ -1775,9 +1821,18 @@ function renderPracticeMatch(timestamp) {
 
 function getOnDemandPlayGeometry({ actionType, distanceM, playerNumber, side }) {
   const direction = side === 'HOME' ? 1 : -1;
-  const startX = side === 'HOME' ? 320 : 680;
-  const laneOffsets = { 7: -85, 9: -35, 10: 35, 11: 85 };
-  const startY = 280 + (laneOffsets[playerNumber] ?? 0);
+  const formations = {
+    HOME: [
+      [80, 280], [210, 100], [210, 220], [210, 340], [210, 460],
+      [390, 150], [400, 280], [390, 410], [570, 150], [585, 280], [570, 410]
+    ],
+    AWAY: [
+      [920, 280], [790, 100], [790, 220], [790, 340], [790, 460],
+      [610, 150], [600, 280], [610, 410], [430, 150], [415, 280], [430, 410]
+    ]
+  };
+  const [startX, startY] = formations[side]?.[Number(playerNumber) - 1] ??
+    formations.HOME[9];
   const endX = Math.max(64, Math.min(936, startX + direction * distanceM * 7.5));
   const endY = actionType === 'SHOT' ? 280 : startY + (playerNumber % 2 ? 26 : -26);
   const controlX = (startX + endX) / 2;
@@ -1825,6 +1880,25 @@ function renderOnDemandActionLog(match) {
     item.append(heading, detail);
     elements.onDemandActionLog.append(item);
   }
+}
+
+function updateOnDemandPlayerMarker(match) {
+  if (!match) return;
+  elements.onDemandMarker.setAttribute('visibility',
+    match.participantSide ? 'visible' : 'hidden');
+  if (!match.participantSide || onDemandActionAnimation) return;
+  const side = match.participantSide;
+  const geometry = getOnDemandPlayGeometry({
+    actionType: 'PASS',
+    distanceM: 5,
+    playerNumber: Number(elements.onDemandPlayer.value),
+    side
+  });
+  elements.onDemandMarker.setAttribute('class',
+    `practice-player ${side === 'HOME' ? 'home' : 'away'}-player`);
+  elements.onDemandMarker.setAttribute('transform',
+    `translate(${geometry.startX} ${geometry.startY})`);
+  elements.onDemandPlayerNumber.textContent = String(elements.onDemandPlayer.value);
 }
 
 function renderOnDemandMatchList() {
@@ -1973,7 +2047,12 @@ function renderOnDemandFootball() {
   elements.onDemandScore.textContent = `${match.homeGoals} — ${match.awayGoals}`;
   elements.onDemandParticipants.textContent =
     `${match.participantCount} / 2 PLAYER${match.participantCount === 1 ? '' : 'S'}`;
+  const latestAction = match.actions?.[0];
+  elements.onDemandLastAction.textContent = latestAction
+    ? `${latestAction.side} #${latestAction.playerNumber} · ${latestAction.actionType} · ${latestAction.outcome}`
+    : 'Kickoff ready';
   renderOnDemandClock(match);
+  updateOnDemandPlayerMarker(match);
   elements.onDemandJoin.hidden = !match.canJoin || Boolean(match.participantSide);
   elements.onDemandActionForm.hidden =
     !match.participantSide || match.status !== 'RUNNING';
@@ -2098,6 +2177,8 @@ async function submitOnDemandAction(event) {
       elements.onDemandPlayerNumber.textContent = String(action.playerNumber);
       const { startX, startY, endX, endY, controlX, controlY } =
         getOnDemandPlayGeometry(action);
+      elements.onDemandMarker.setAttribute('transform',
+        `translate(${startX} ${startY})`);
       elements.onDemandMarker.setAttribute('transform', `translate(${startX} ${startY})`);
       elements.onDemandBall.setAttribute('cx', String(startX));
       elements.onDemandBall.setAttribute('cy', String(startY));
@@ -2580,6 +2661,8 @@ function setActiveView(view, selectedLink = null) {
     const memberships = section.dataset.viewMembership.split(/\s+/);
     section.hidden = !memberships.includes(activeView);
   }
+  document.querySelector('.app-layout').classList.toggle('has-right-rail',
+    ['markets', 'sports', 'live', 'favorites', 'vfs'].includes(activeView));
   if (activeView === 'vfs' && selectedSlipType === 'football') {
     selectedSportsMarkets = [];
     renderSportsAccumulatorSelections();
@@ -2601,11 +2684,15 @@ function setActiveView(view, selectedLink = null) {
     selectSlipType(preAviatorSlipType);
   }
   selectSlipType(selectedSlipType);
-  const navView = ['aviator', 'practice', 'on-demand'].includes(activeView) ? 'arena' : activeView;
-  for (const link of document.querySelectorAll('.left-nav .nav-link, .mobile-bottom-nav a')) {
-    const isSelected = selectedLink
-      ? link === selectedLink
-      : link.dataset.view === navView;
+  const navView = ({ aviator: 'aviator', practice: 'arena', 'on-demand': 'on-demand' })[activeView] ??
+    activeView;
+  const selectedNavView = selectedLink
+    ? selectedLink.dataset.view ?? selectedLink.dataset.openView
+    : navView;
+  for (const link of document.querySelectorAll(
+    '.left-nav .nav-link, .mobile-bottom-nav a'
+  )) {
+    const isSelected = (link.dataset.view ?? link.dataset.openView) === selectedNavView;
     link.classList.toggle('active', isSelected);
     if (isSelected) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -2981,8 +3068,9 @@ document.querySelector('[data-practice-back]').addEventListener('click', () => {
   setActiveView('arena');
   window.history.replaceState(null, '', '#arena');
 });
-elements.onDemandDistance.addEventListener('input', () => {
-  elements.onDemandDistanceValue.value = `${elements.onDemandDistance.value} m`;
+elements.onDemandPlayer.addEventListener('change', () => {
+  const match = onDemandMatches.find((entry) => entry.matchId === selectedOnDemandMatchId);
+  updateOnDemandPlayerMarker(match);
 });
 for (const button of elements.onDemandViewTabs) {
   button.addEventListener('click', () => setOnDemandView(button.dataset.onDemandView));
@@ -3051,7 +3139,10 @@ for (const select of [
   elements.liveSport,
   elements.liveLeague
 ]) {
-  select.addEventListener('change', renderEventViews);
+  select.addEventListener('change', () => {
+    if (select === elements.sportsSport) selectedSportsCategory = select.value;
+    renderEventViews();
+  });
 }
 document.querySelectorAll('[data-market-filter]').forEach((button) => {
   button.addEventListener('click', () => {
@@ -3193,7 +3284,9 @@ elements.vfsSignIn.addEventListener('click', () => {
   else elements.signIn.click();
 });
 elements.refreshKycQueue.addEventListener('click', () => void loadKycQueue());
-document.querySelectorAll('.left-nav .nav-link, .mobile-bottom-nav a').forEach((link) => {
+document.querySelectorAll(
+  '.left-nav .nav-link, .mobile-bottom-nav a, .site-footer [data-view]'
+).forEach((link) => {
   link.addEventListener('click', (event) => {
     event.preventDefault();
     const view = link.dataset.view ?? 'arena';
@@ -3213,8 +3306,15 @@ document.querySelectorAll('[data-open-view]').forEach((link) => {
 });
 document.querySelector('.brand').addEventListener('click', (event) => {
   event.preventDefault();
-  setActiveView('arena');
-  window.history.replaceState(null, '', '#arena');
+  setActiveView('markets');
+  window.history.replaceState(null, '', '#market-board');
+});
+byId('mobile-slip-link').addEventListener('click', () => {
+  if (!['markets', 'sports', 'live', 'favorites', 'vfs'].includes(activeView)) {
+    setActiveView('markets');
+    window.history.replaceState(null, '', '#market-board');
+  }
+  document.querySelector('.right-rail')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
 let authDialogMode = 'login';
@@ -3287,12 +3387,7 @@ async function startGoogleSignIn(isAccountCreation = false) {
     const credential = await signInWithPopup(auth, new GoogleAuthProvider());
     if (credential.user.emailVerified &&
         credential.user.providerData.some((provider) => provider.providerId === 'google.com')) {
-      if (credential.user.phoneNumber) {
-        elements.authDialog.close();
-      } else {
-        showMessage(elements.authDialogMessage,
-          'Google verified your email. Verify your mobile number by SMS to unlock account features.');
-      }
+      elements.authDialog.close();
     } else {
       showMessage(elements.authDialogMessage, 'Use a verified Google account to finish sign-in.', 'error');
     }
@@ -3328,9 +3423,6 @@ elements.authEmailForm.addEventListener('submit', async (event) => {
   const email = elements.authEmail.value.trim();
   const password = elements.authPassword.value;
   const mode = authDialogMode;
-    if (mode === 'phone') {
-      return explain('SMS phone verification is not enabled in Firebase Authentication for this project.');
-    }
   authRequestInProgress = true;
   elements.authEmailSubmit.disabled = true;
   elements.authGoogle.disabled = true;
@@ -3343,30 +3435,11 @@ elements.authEmailForm.addEventListener('submit', async (event) => {
     } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
     if (mode === 'signup') {
       const credential = await createUserWithEmailAndPassword(auth, email, password);
-  if (mode === 'phone' && code === 'auth/captcha-check-failed') {
-    return explain('Firebase could not verify the reCAPTCHA challenge. Refresh the page and request a new SMS code.');
-  }
       await sendEmailVerification(credential.user);
       elements.authEmailForm.reset();
       setAuthDialogMode('login');
       showMessage(elements.authDialogMessage, 'Account created. Check your email and verify it before using account features.');
       return;
-  if (mode === 'phone' && code === 'auth/invalid-phone-number') {
-    return explain('Enter a valid phone number in international format, including its country code.');
-  }
-  if (mode === 'phone' && code === 'auth/invalid-verification-code') {
-    return explain('That SMS code is incorrect. Check the message and try again.');
-  }
-  if (mode === 'phone' && code === 'auth/code-expired') {
-    return explain('That SMS code expired. Send a new code and try again.');
-  }
-  if (mode === 'phone' && (code === 'auth/credential-already-in-use' ||
-      code === 'auth/phone-number-already-exists')) {
-    return explain('That phone number is linked to another account. Sign in to its existing account; accounts cannot be merged automatically.');
-  }
-  if (mode === 'phone' && (code === 'auth/quota-exceeded' || code === 'auth/too-many-requests')) {
-    return explain('Firebase temporarily limited SMS verification. Wait before requesting another code.');
-  }
     }
 
     const credential = await signInWithEmailAndPassword(auth, email, password);
@@ -3461,11 +3534,6 @@ elements.authConfirmVerification.addEventListener('click', async () => {
 });
 
 elements.signOut.addEventListener('click', async () => {
-    if (!credential.user.phoneNumber) {
-      showMessage(elements.authDialogMessage,
-        'Email verified. Verify your mobile number by SMS before using account features.');
-      return;
-    }
   if (!auth) return;
   try {
     const { signOut } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
@@ -3506,100 +3574,19 @@ async function initializeFirebaseAuth() {
         user.providerData.some((provider) => provider.providerId === 'password')
       );
       const verifiedEmailAccount = Boolean(user?.emailVerified && hasSupportedProvider);
-      const phoneVerificationRequired = Boolean(verifiedEmailAccount && !user.phoneNumber);
-      const verificationRequired = emailVerificationRequired || phoneVerificationRequired;
-      const verifiedAccount = Boolean(verifiedEmailAccount && user.phoneNumber);
+      const verificationRequired = emailVerificationRequired;
+      const verifiedAccount = verifiedEmailAccount;
       elements.authVerificationActions.hidden = !emailVerificationRequired;
-      elements.authPhoneVerification.hidden = !phoneVerificationRequired;
       elements.authModeTabs.hidden = verificationRequired;
       elements.authEmailForm.hidden = verificationRequired;
       elements.authPasswordReset.hidden = verificationRequired;
       elements.authDivider.hidden = verificationRequired;
       elements.authGoogle.hidden = verificationRequired;
-      if (phoneVerificationRequired) {
-        elements.authDialogTitle.textContent = 'Verify your phone';
-        if (!elements.authDialog.open) elements.authDialog.showModal();
-      } else if (emailVerificationRequired) {
+      if (emailVerificationRequired) {
         elements.authDialogTitle.textContent = 'Verify your email';
         if (!elements.authDialog.open) elements.authDialog.showModal();
       }
       let tokenError = null;
-elements.authPhoneSendCode.addEventListener('click', async () => {
-  const user = auth?.currentUser;
-  if (!user || !user.emailVerified || user.phoneNumber || authRequestInProgress) return;
-  const phoneNumber = elements.authPhoneNumber.value.trim();
-  if (!/^\+[1-9]\d{7,14}$/.test(phoneNumber)) {
-    showMessage(elements.authDialogMessage,
-      'Enter a valid phone number in international format, including its country code.', 'error');
-    return;
-  }
-  authRequestInProgress = true;
-  elements.authPhoneSendCode.disabled = true;
-  try {
-    const { RecaptchaVerifier, linkWithPhoneNumber } = await import(
-      'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js'
-    );
-    phoneRecaptchaVerifier?.clear();
-    phoneRecaptchaVerifier = new RecaptchaVerifier(auth, elements.authRecaptchaContainer, {
-      size: 'invisible'
-    });
-    phoneConfirmationResult = await linkWithPhoneNumber(user, phoneNumber, phoneRecaptchaVerifier);
-    elements.authPhoneCode.hidden = false;
-    elements.authPhoneCodeLabel.hidden = false;
-    elements.authPhoneConfirm.hidden = false;
-    elements.authPhoneCode.focus();
-    showMessage(elements.authDialogMessage, 'SMS code sent. Enter the code to verify your mobile number.');
-  } catch (error) {
-    console.error('[AUTH] SMS verification code request failed.', error);
-    phoneConfirmationResult = null;
-    phoneRecaptchaVerifier?.clear();
-    phoneRecaptchaVerifier = null;
-    showMessage(elements.authDialogMessage, firebaseAuthErrorMessage(error, 'phone'), 'error');
-  } finally {
-    authRequestInProgress = false;
-    elements.authPhoneSendCode.disabled = false;
-  }
-});
-
-elements.authPhoneConfirm.addEventListener('click', async () => {
-  if (!phoneConfirmationResult || authRequestInProgress) return;
-  const code = elements.authPhoneCode.value.trim();
-  if (!/^\d{6}$/.test(code)) {
-    showMessage(elements.authDialogMessage, 'Enter the six-digit code from the SMS.', 'error');
-    return;
-  }
-  authRequestInProgress = true;
-  elements.authPhoneConfirm.disabled = true;
-  try {
-    const credential = await phoneConfirmationResult.confirm(code);
-    const user = credential.user;
-    await user.reload();
-    if (!user.phoneNumber) {
-      throw new Error('Firebase did not return a verified phone number for this account.');
-    }
-    authToken = await user.getIdToken(true);
-    phoneConfirmationResult = null;
-    phoneRecaptchaVerifier?.clear();
-    phoneRecaptchaVerifier = null;
-    elements.authPhoneVerification.hidden = true;
-    elements.authDialog.close();
-    if (accountSignupRequested) {
-      accountSignupRequested = false;
-      setActiveView('account');
-    }
-    showMessage(elements.accountMessage, 'Phone verified. Loading your account…');
-    await refreshState();
-    await refreshAccountProfile(true);
-  } catch (error) {
-    console.error('[AUTH] SMS verification failed.', error);
-    showMessage(elements.authDialogMessage,
-      error?.code ? firebaseAuthErrorMessage(error, 'phone') : error.message, 'error');
-  } finally {
-    authRequestInProgress = false;
-    elements.authPhoneConfirm.disabled = false;
-  }
-});
-
       try {
         authToken = verifiedAccount ? await user.getIdToken() : null;
       } catch (error) {
@@ -3609,9 +3596,8 @@ elements.authPhoneConfirm.addEventListener('click', async () => {
       }
       elements.profileStatus.textContent = verifiedAccount
         ? user.email ?? 'Verified account'
-        : phoneVerificationRequired ? 'SMS verification required'
-          : emailVerificationRequired ? 'Email verification required'
-            : user ? 'Verification required' : 'Guest';
+        : emailVerificationRequired ? 'Email verification required'
+          : user ? 'Verification required' : 'Guest';
       elements.vfsSignIn.hidden = Boolean(authToken);
       if (!user) {
         selectedSportsMarkets = [];
@@ -3635,19 +3621,6 @@ elements.authPhoneConfirm.addEventListener('click', async () => {
         elements.kycCountry.value = '';
         elements.kycDocument.value = '';
         elements.footballStake.value = '';
-    if (!user.phoneNumber) {
-      elements.authVerificationActions.hidden = true;
-      elements.authPhoneVerification.hidden = false;
-      elements.authModeTabs.hidden = true;
-      elements.authEmailForm.hidden = true;
-      elements.authPasswordReset.hidden = true;
-      elements.authDivider.hidden = true;
-      elements.authGoogle.hidden = true;
-      elements.authDialogTitle.textContent = 'Verify your phone';
-      showMessage(elements.authDialogMessage,
-        'Email verified. Verify your mobile number by SMS before using account features.');
-      return;
-    }
         elements.vfsStake.value = '';
         elements.aviatorStake.value = '';
         elements.autoCashout.value = '';
@@ -3673,13 +3646,11 @@ elements.authPhoneConfirm.addEventListener('click', async () => {
         elements.accountMessage,
         verifiedAccount
           ? 'Loading your account…'
-          : phoneVerificationRequired
-            ? 'Verify your mobile number by SMS to unlock your account.'
-            : emailVerificationRequired
-              ? 'Verify your email address to unlock wagering and your promo balance.'
-              : user
-                ? 'Use a supported verified account to unlock account features.'
-                : 'Sign in to view your account.'
+          : emailVerificationRequired
+            ? 'Verify your email address to unlock wagering and your promo balance.'
+            : user
+              ? 'Use a supported verified account to unlock account features.'
+              : 'Sign in to view your account.'
       );
       await refreshState();
       if (activeView === 'on-demand') await refreshOnDemandFootball();
@@ -3713,7 +3684,7 @@ const initialLink = [...document.querySelectorAll('.nav-link')]
   .find((link) => link.hash === window.location.hash);
 const initialHubLink = [...document.querySelectorAll('[data-open-view]')]
   .find((link) => link.hash === window.location.hash);
-setActiveView(initialLink?.dataset.view ?? initialHubLink?.dataset.openView ?? 'arena', initialLink ?? undefined);
+setActiveView(initialLink?.dataset.view ?? initialHubLink?.dataset.openView ?? 'markets', initialLink ?? undefined);
 elements.practiceMatch.hidden = true;
 void refreshState();
 void refreshVirtualFootballState();
@@ -3737,11 +3708,3 @@ function animatePractice(timestamp) {
   window.requestAnimationFrame(animatePractice);
 }
 window.requestAnimationFrame(animatePractice);
-        phoneConfirmationResult = null;
-        phoneRecaptchaVerifier?.clear();
-        phoneRecaptchaVerifier = null;
-        elements.authPhoneNumber.value = '';
-        elements.authPhoneCode.value = '';
-        elements.authPhoneCode.hidden = true;
-        elements.authPhoneCodeLabel.hidden = true;
-        elements.authPhoneConfirm.hidden = true;

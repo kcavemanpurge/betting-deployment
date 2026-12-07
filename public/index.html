@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d13">
   <meta name="description" content="Sovereign Bets: sports markets, Aviator flight, and virtual football.">
-  <title>Sovereign Bets | Game Arena</title>
+  <title>Sovereign Bets | Sportsbook</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="site-header">
     <div class="topbar">
-      <a class="brand" href="#arena" aria-label="Sovereign Bets Home">
+      <a class="brand" href="#market-board" aria-label="Sovereign Bets Lobby">
         <span class="brand-mark">S</span>
         <span><strong>SOVEREIGN <i>BETS</i></strong></span>
       </a>
@@ -54,19 +54,6 @@
         <button id="auth-resend-verification" class="button button-outline" type="button">Resend verification email</button>
         <button id="auth-confirm-verification" class="button button-outline" type="button">I've verified my email</button>
       </div>
-      <div id="auth-phone-verification" class="auth-phone-verification" hidden>
-        <p>Google confirms your email. Verify your mobile number by SMS before account features are unlocked.</p>
-        <label for="auth-phone-number">Mobile number (international format)</label>
-        <input id="auth-phone-number" type="tel" autocomplete="tel" inputmode="tel"
-          placeholder="+972501234567" aria-describedby="auth-phone-help">
-        <small id="auth-phone-help">Include the country calling code, for example +972.</small>
-        <button id="auth-phone-send-code" class="button button-outline" type="button">Send SMS code</button>
-        <label id="auth-phone-code-label" for="auth-phone-code" hidden>SMS verification code</label>
-        <input id="auth-phone-code" type="text" inputmode="numeric" autocomplete="one-time-code"
-          maxlength="6" pattern="[0-9]{6}" aria-label="SMS verification code" hidden>
-        <button id="auth-phone-confirm" class="button button-primary" type="button" hidden>Verify SMS code</button>
-        <div id="auth-recaptcha-container"></div>
-      </div>
       <p id="auth-divider" class="auth-divider"><span>OR</span></p>
       <button id="auth-google" class="button button-outline auth-google-button" type="button">Continue with Google</button>
       <p id="auth-dialog-message" class="auth-dialog-message" role="status" aria-live="polite"></p>
@@ -75,13 +62,21 @@
 
   <div class="app-layout">
     <aside class="left-nav" aria-label="Main navigation">
-      <p class="nav-label">PLAY</p>
-      <a class="nav-link active" href="#arena" data-view="arena"><span>◈</span>Game Arena</a>
-      <a class="nav-link" href="#market-board" data-view="markets"><span>▤</span>Market Board</a>
-      <a class="nav-link" href="#all-sports" data-view="sports"><span>◎</span>All Sports</a>
-      <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live Events</a>
+      <p class="nav-label">SPORTSBOOK</p>
+      <a class="nav-link active" href="#market-board" data-view="markets"><span>⌂</span>Lobby</a>
+      <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live</a>
+      <a class="nav-link" href="#all-sports" data-view="sports"><span>▦</span>Upcoming events</a>
       <a class="nav-link" href="#favourite-events" data-view="favorites"><span>☆</span>Favourites</a>
-      <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFS</small></a>
+      <details class="nav-sports-menu" open>
+        <summary><span>◎</span>Sports</summary>
+        <div id="sport-category-nav" class="sport-category-nav">
+          <span class="nav-category-empty">Loading sports…</span>
+        </div>
+      </details>
+      <p class="nav-label account-nav-label">VIRTUAL GAMES</p>
+      <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFL</small></a>
+      <a class="nav-link" href="#on-demand-vfs" data-open-view="on-demand"><span>◉</span>On-Demand VFL</a>
+      <a class="nav-link" href="#aviator" data-open-view="aviator"><span>✈</span>Aviator</a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
       <a class="nav-link" href="#account" data-view="account"><span>♙</span>My Bets &amp; Account</a>
     </aside>
@@ -118,7 +113,7 @@
 
       <section class="panel on-demand-panel" id="on-demand-vfs" aria-labelledby="on-demand-title" data-view-membership="on-demand">
         <div class="panel-heading">
-          <div><p class="eyebrow">GAME ARENA · LIVE &amp; RECENT</p><h2 id="on-demand-title">On-Demand Football</h2></div>
+          <div><p class="eyebrow">ON-DEMAND VFL · LIVE &amp; RECENT</p><h2 id="on-demand-title">On-Demand Virtual Football</h2></div>
           <span id="on-demand-arena-status" class="status-chip">CONNECTING</span>
         </div>
         <div class="on-demand-heading-actions">
@@ -134,7 +129,7 @@
             <option value="BUNDESLIGA">Bundesliga</option>
             <option value="LIGUE1">Ligue 1</option>
           </select>
-          <button id="on-demand-start" class="button button-primary" type="submit">Start match now</button>
+          <button id="on-demand-start" class="button button-primary" type="submit">Start now</button>
           <p id="on-demand-message" class="inline-message" role="status" aria-live="polite">Sign in to start or join a match.</p>
         </form>
         <div class="on-demand-view-tabs" role="group" aria-label="On-Demand Football views">
@@ -161,6 +156,7 @@
               <div class="practice-away"><strong id="on-demand-away-team">—</strong><small>AWAY</small></div>
             </div>
             <div class="practice-clock"><span id="on-demand-match-clock">00:00</span><span id="on-demand-participants">1 / 2 PLAYERS</span></div>
+            <div class="on-demand-last-action"><span>LIVE PLAY</span><strong id="on-demand-last-action">Kickoff ready</strong></div>
             <button id="on-demand-join" class="button button-outline" type="button" hidden>Join match as away player</button>
             <div class="on-demand-visual">
               <svg id="on-demand-pitch" class="practice-pitch on-demand-pitch" viewBox="0 0 1000 560" role="img" aria-label="On-demand virtual football match">
@@ -184,21 +180,38 @@
               <div class="practice-legend"><span><i class="home-marker"></i>HOME</span><span><i class="away-marker"></i>AWAY</span><span><i class="ball-marker"></i>BALL</span></div>
             </div>
             <form id="on-demand-action-form" class="on-demand-controls">
-              <label for="on-demand-player">PLAYER ICON</label>
-              <select id="on-demand-player" name="playerNumber">
-                <option value="7">#7 · Winger</option>
-                <option value="9">#9 · Forward</option>
-                <option value="10" selected>#10 · Playmaker</option>
-                <option value="11">#11 · Captain</option>
-              </select>
-              <label for="on-demand-action">PLAY TYPE</label>
-              <select id="on-demand-action" name="actionType">
-                <option value="PASS">Pass</option>
-                <option value="DRIBBLE">Dribble</option>
-                <option value="SHOT">Shot</option>
-              </select>
-              <label for="on-demand-distance">PLAY DISTANCE <output id="on-demand-distance-value" for="on-demand-distance">20 m</output></label>
-              <input id="on-demand-distance" name="distanceM" type="range" min="5" max="40" step="5" value="20">
+              <div class="on-demand-control-fields">
+                    <div><label for="on-demand-player">PLAYER NUMBER</label>
+                      <select id="on-demand-player" name="playerNumber">
+                    <option value="1">#1 · Goalkeeper</option>
+                    <option value="2">#2 · Defender</option>
+                    <option value="3">#3 · Defender</option>
+                    <option value="4">#4 · Defender</option>
+                    <option value="5">#5 · Defender</option>
+                    <option value="6">#6 · Midfielder</option>
+                    <option value="7">#7 · Winger</option>
+                    <option value="8">#8 · Midfielder</option>
+                    <option value="9">#9 · Forward</option>
+                    <option value="10" selected>#10 · Playmaker</option>
+                    <option value="11">#11 · Winger</option>
+                      </select>
+                    </div>
+                    <div><label for="on-demand-action">PLAY TYPE</label>
+                      <select id="on-demand-action" name="actionType">
+                        <option value="PASS">Pass</option>
+                        <option value="DRIBBLE">Dribble</option>
+                        <option value="SHOT">Shot</option>
+                      </select>
+                    </div>
+                    <div><label for="on-demand-distance">PLAY DISTANCE</label>
+                      <select id="on-demand-distance" name="distanceM">
+                        <option value="5">5 m</option><option value="10">10 m</option>
+                        <option value="15">15 m</option><option value="20" selected>20 m</option>
+                        <option value="25">25 m</option><option value="30">30 m</option>
+                        <option value="35">35 m</option><option value="40">40 m</option>
+                      </select>
+                    </div>
+              </div>
               <button id="on-demand-submit" class="button button-primary" type="submit" disabled>Play selected action</button>
               <p id="on-demand-action-message" class="inline-message" role="status" aria-live="polite">Join this match to take a player action.</p>
             </form>
@@ -382,29 +395,6 @@
         <div id="favorites-events" class="event-list" aria-label="Favourite sports events"></div>
       </section>
 
-      <section class="panel betting-flow-panel" aria-labelledby="sports-slip-title" data-view-membership="markets sports live favorites">
-        <div class="panel-heading">
-          <div><p class="eyebrow">SPORTS · SINGLE OR ACCUMULATOR</p><h2 id="sports-slip-title">Bet slip</h2></div>
-          <span id="slip-selection-count" class="slip-badge">0</span>
-        </div>
-        <p class="slip-mode" id="slip-mode">SELECT A MARKET OR MATCH</p>
-        <form id="football-form" class="wager-form" hidden>
-          <div id="selected-market" class="selection-summary">Choose a market to build your slip.</div>
-          <div class="slip-odds-row"><span id="football-odds-label">ODDS</span><strong id="football-odds">—</strong></div>
-          <label for="football-stake">Stake</label>
-          <div class="stake-entry"><span>$</span><input id="football-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
-          <div class="stake-chips" data-stake-target="football-stake">
-            <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
-            <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
-            <button type="button" data-stake="max">MAX</button>
-          </div>
-          <div class="potential-return"><span>EST. RETURN</span><strong id="football-return">$0.00</strong></div>
-          <button id="football-submit" class="button button-primary place-bet" type="submit" disabled>Place wager</button>
-          <p id="football-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
-        </form>
-        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select up to 50 distinct events to build a single or accumulator ticket.</small></div>
-      </section>
-
       <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
         <div class="panel-heading">
         <div><p class="eyebrow">VIRTUAL FOOTBALL · SCHEDULED LEAGUES</p><h2 id="vfs-title">Matches</h2></div>
@@ -496,23 +486,7 @@
             <button type="button" data-vfs-quick-pick="random-5">5 random</button>
             <button type="button" data-vfs-quick-pick="random-10">10 random</button>
           </div>
-          <button id="vfs-place-bet" class="button button-primary vfs-place-bet" type="button" disabled>PLACE BET</button>
         </div>
-        <div id="vfs-slip-empty" class="vfs-slip-empty">Choose up to 50 distinct matches to build a VFS accumulator.</div>
-        <form id="vfs-form" class="wager-form vfs-wager-form" hidden>
-          <div id="vfs-selected-market" class="selection-summary">Choose a VFS outcome during the betting countdown.</div>
-          <div class="slip-odds-row"><span>COMBINED ODDS</span><strong id="vfs-odds">—</strong></div>
-          <label for="vfs-stake">Stake</label>
-          <div class="stake-entry"><span>$</span><input id="vfs-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
-          <div class="stake-chips" data-stake-target="vfs-stake">
-            <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
-            <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
-            <button type="button" data-stake="max">MAX</button>
-          </div>
-          <div class="potential-return"><span>EST. RETURN</span><strong id="vfs-return">$0.00</strong></div>
-          <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Place VFS wager</button>
-          <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
-        </form>
         <p class="small-note">Build one accumulator from upcoming matches across available leagues, with 2–50 distinct fixtures.</p>
         <div class="league-source" id="league-source" hidden>
           <div class="league-source-heading"><strong>2026/27 · <span id="vfs-table-league">Virtual League</span></strong><span>TABLE</span></div>
@@ -607,14 +581,73 @@
         </details>
       </section>
     </main>
+    <aside class="right-rail" aria-label="Bet slip" data-view-membership="markets sports live favorites vfs">
+      <section class="betting-flow-panel" aria-labelledby="sports-slip-title" data-view-membership="markets sports live favorites">
+        <div class="rail-heading">
+          <div><p class="eyebrow">SPORTS · SINGLE OR ACCUMULATOR</p><h2 id="sports-slip-title">Bet slip</h2></div>
+          <span id="slip-selection-count" class="slip-badge">0</span>
+        </div>
+        <div class="slip-content">
+          <p class="slip-mode" id="slip-mode">SELECT A MARKET OR MATCH</p>
+          <form id="football-form" class="wager-form" hidden>
+            <div id="selected-market" class="selection-summary">Choose a market to build your slip.</div>
+            <div class="slip-odds-row"><span id="football-odds-label">ODDS</span><strong id="football-odds">—</strong></div>
+            <label for="football-stake">Stake</label>
+            <div class="stake-entry"><span>$</span><input id="football-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
+            <div class="stake-chips" data-stake-target="football-stake">
+              <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
+              <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
+              <button type="button" data-stake="max">MAX</button>
+            </div>
+            <div class="potential-return"><span>EST. RETURN</span><strong id="football-return">$0.00</strong></div>
+            <button id="football-submit" class="button button-primary place-bet" type="submit" disabled>Place wager</button>
+            <p id="football-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
+          </form>
+          <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select up to 50 distinct events to build a single or accumulator ticket.</small></div>
+        </div>
+      </section>
+      <section class="vfs-slip-panel" aria-labelledby="vfs-slip-title" data-view-membership="vfs">
+        <div class="rail-heading">
+          <div><p class="eyebrow">VIRTUAL FOOTBALL</p><h2 id="vfs-slip-title">Bet slip</h2></div>
+          <span class="slip-badge" id="vfs-slip-selection-count">0</span>
+        </div>
+        <div class="slip-content">
+          <div id="vfs-slip-empty" class="vfs-slip-empty">Choose up to 50 distinct matches to build a VFL accumulator.</div>
+          <form id="vfs-form" class="wager-form vfs-wager-form" hidden>
+            <div id="vfs-selected-market" class="selection-summary">Choose a VFL outcome during the betting countdown.</div>
+            <div class="slip-odds-row"><span>COMBINED ODDS</span><strong id="vfs-odds">—</strong></div>
+            <label for="vfs-stake">Stake</label>
+            <div class="stake-entry"><span>$</span><input id="vfs-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
+            <div class="stake-chips" data-stake-target="vfs-stake">
+              <button type="button" data-stake="10">+$10</button><button type="button" data-stake="25">+$25</button>
+              <button type="button" data-stake="50">+$50</button><button type="button" data-stake="100">+$100</button>
+              <button type="button" data-stake="max">MAX</button>
+            </div>
+            <div class="potential-return"><span>EST. RETURN</span><strong id="vfs-return">$0.00</strong></div>
+            <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Place VFL wager</button>
+            <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
+          </form>
+          <button id="vfs-place-bet" class="button button-primary vfs-place-bet" type="button" disabled>Review selections</button>
+        </div>
+      </section>
+    </aside>
   </div>
   <nav class="mobile-bottom-nav" aria-label="Quick navigation">
-    <a href="#arena" data-view="arena"><span>⌂</span>Lobby</a>
-    <a href="#all-sports" data-view="sports"><span>◎</span>Sports</a>
+    <a href="#market-board" data-view="markets"><span>⌂</span>Lobby</a>
+    <a href="#all-sports" data-view="sports"><span>▦</span>Upcoming</a>
     <a href="#live-events" data-view="live"><span>◉</span>Live</a>
     <a href="#favourite-events" data-view="favorites"><span>☆</span>Saved</a>
-    <a href="#account" data-view="account"><span>♙</span>My bets</a>
+    <button id="mobile-slip-link" type="button"><span>＋</span>Slip</button>
+    <a href="#account" data-view="account"><span>♙</span>My Bets</a>
   </nav>
+  <footer class="site-footer">
+    <div class="footer-brand"><strong>SOVEREIGN <i>BETS</i></strong><span>Sports, virtual football and live play.</span></div>
+    <div class="footer-links">
+      <div><strong>SPORTSBOOK</strong><a href="#market-board" data-view="markets">Lobby</a><a href="#live-events" data-view="live">Live events</a><a href="#all-sports" data-view="sports">Upcoming events</a></div>
+      <div><strong>GAMES</strong><a href="#virtual-football" data-view="vfs">Virtual football</a><a href="#on-demand-vfs" data-open-view="on-demand">On-Demand VFL</a><a href="#aviator" data-open-view="aviator">Aviator</a></div>
+      <div><strong>ACCOUNT</strong><a href="#account" data-view="account">My Bets &amp; history</a><a href="#account" data-open-view="account">Withdrawals</a></div>
+    </div>
+  </footer>
   <div id="ticket-win-notice" class="ticket-win-notice" role="status" aria-live="polite" hidden></div>
 
   <script src="/config.js"></script>
