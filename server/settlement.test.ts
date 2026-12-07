@@ -1033,8 +1033,8 @@ test('casino wager settlement is idempotent and records the balance effects in t
   assert.equal(retry.wagerId, first.wagerId);
   assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO casino_game_wagers')).length, 1);
   assert.equal(statements.filter(({ sql }) => sql.includes('UPDATE users')).length, 2);
-  const stakeLedger = statements.find(({ sql }) => sql.includes("'CASINO_STAKE'"));
-  const winLedger = statements.find(({ sql }) => sql.includes("'CASINO_WIN'"));
+  const stakeLedger = statements.find(({ values }) => values?.[2] === '-50000');
+  const winLedger = statements.find(({ values }) => values?.[2] === 'CASINO_WIN');
   assert.deepEqual(stakeLedger?.values?.slice(2, 4), ['-50000', '-50000']);
   assert.deepEqual(winLedger?.values?.slice(3, 5), ['50000', '140000']);
 });

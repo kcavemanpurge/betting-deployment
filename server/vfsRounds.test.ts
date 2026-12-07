@@ -175,86 +175,99 @@ test('the five league matchdays are scheduled one minute apart', async () => {
   }
 });
 
-test('VFS wagers debit the authenticated account and snapshot the selected odds', async () => {
-  const { pool, statements } = fakePool(async (sql) => {
-    if (sql.includes('FROM wagers WHERE user_id')) return { rows: [], rowCount: 0 };
-    if (sql.includes('SELECT round_id FROM vfs_markets')) {
-      return { rows: [{ round_id: 'round-1' }], rowCount: 1 };
-    }
-    if (sql.includes('FROM vfs_rounds WHERE round_id')) {
-      return {
-        rows: [{ status: 'BETTING', betting_open: true }],
-        rowCount: 1
-      };
-    }
-    if (sql.includes('FROM vfs_markets')) {
-      return {
-        rows: [{
-          vfs_market_id: 'market-1',
-          round_id: 'round-1',
-          market_status: 'OPEN',
-          selection_key: 'HOME',
-          odds_x10000: '20000'
-        }],
-        rowCount: 1
-      };
-    }
-    if (sql.includes('FROM users WHERE firebase_uid')) {
-      return {
-        rows: [{
-          firebase_uid: 'user-1',
-          email: 'user@example.com',
-          promo_balance: '1000000',
-          withdrawable_balance: '0'
-        }],
-        rowCount: 1
-      };
-    }
-    if (sql.includes('INSERT INTO wagers')) {
-      return {
-        rows: [{
-          wager_id: 'wager-1',
-          user_id: 'user-1',
-          wager_type: 'VFS',
-          fixture_id: null,
-          market_id: null,
-          round_id: null,
-          vfs_round_id: 'round-1',
-          vfs_market_id: 'market-1',
-          selection_key: 'HOME',
-          stake_units: '100000',
-          promo_stake_units: '100000',
-          withdrawable_stake_units: '0',
-          odds_x10000: '20000',
-          auto_cashout_x10000: null,
-          settled_multiplier_x10000: null,
-          status: 'OPEN',
-          payout_units: '0',
-          request_hash: 'hash'
-        }],
-        rowCount: 1
-      };
-    }
-    return { rows: [], rowCount: 1 };
-  });
+test('accepted international VFL wagers start immediately while domestic VFL stays scheduled', async () => {
+  const placeWager = async (leagueCode: string) => {
+    const { pool, statements } = fakePool(async (sql) => {
+      if (sql.includes('FROM wagers WHERE user_id')) return { rows: [], rowCount: 0 };
+      if (sql.includes('SELECT round_id FROM vfs_markets')) {
+        return { rows: [{ round_id: 'round-1' }], rowCount: 1 };
+      }
+      if (sql.includes('FROM vfs_rounds WHERE round_id')) {
+        return {
+          rows: [{ status: 'BETTING', betting_open: true, league_code: leagueCode }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('FROM vfs_markets')) {
+        return {
+          rows: [{
+            vfs_market_id: 'market-1',
+            round_id: 'round-1',
+            market_status: 'OPEN',
+            selection_key: 'HOME',
+            odds_x10000: '20000'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('FROM users WHERE firebase_uid')) {
+        return {
+          rows: [{
+            firebase_uid: 'user-1',
+            email: 'user@example.com',
+            promo_balance: '1000000',
+            withdrawable_balance: '0'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('INSERT INTO wagers')) {
+        return {
+          rows: [{
+            wager_id: 'wager-1',
+            user_id: 'user-1',
+            wager_type: 'VFS',
+            fixture_id: null,
+            market_id: null,
+            round_id: null,
+            vfs_round_id: 'round-1',
+            vfs_market_id: 'market-1',
+            selection_key: 'HOME',
+            stake_units: '100000',
+            promo_stake_units: '100000',
+            withdrawable_stake_units: '0',
+            odds_x10000: '20000',
+            auto_cashout_x10000: null,
+            settled_multiplier_x10000: null,
+            status: 'OPEN',
+            payout_units: '0',
+            request_hash: 'hash'
+          }],
+          rowCount: 1
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    });
 
-  const wager = await placeVirtualFootballWager(pool, {
-    userId: 'user-1',
-    roundId: 'round-1',
-    marketId: 'market-1',
-    stake: '10',
-    idempotencyKey: 'vfs-wager-1234'
-  });
+    const wager = await placeVirtualFootballWager(pool, {
+      userId: 'user-1',
+      roundId: 'round-1',
+      marketId: 'market-1',
+      stake: '10',
+      idempotencyKey: `vfs-wager-${leagueCode}`
+    });
+    return { wager, statements };
+  };
 
-  assert.equal(wager.type, 'VFS');
-  assert.equal(wager.vfsRoundId, 'round-1');
-  assert.equal(wager.odds, '2.0000');
-  assert.ok(statements.some(({ sql }) =>
+  const international = await placeWager('UCL');
+  assert.equal(international.wager.type, 'VFS');
+  assert.equal(international.wager.vfsRoundId, 'round-1');
+  assert.equal(international.wager.odds, '2.0000');
+  assert.ok(international.statements.some(({ sql }) =>
     sql.includes('UPDATE users') && sql.includes('promo_balance = promo_balance - $2')
   ));
-  assert.ok(statements.some(({ sql, values }) =>
+  assert.ok(international.statements.some(({ sql, values }) =>
     sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'VFS_STAKE'
   ));
+  assert.ok(international.statements.some(({ sql, values }) =>
+    sql.includes("UPDATE vfs_rounds") && sql.includes("SET status = 'RUNNING'") &&
+      values?.[1] === 60_000
+  ));
+
+  const domestic = await placeWager('EPL');
+  assert.equal(domestic.statements.some(({ sql }) =>
+    sql.includes("UPDATE vfs_rounds") && sql.includes("SET status = 'RUNNING'")
+  ), false);
 });
 
 test('VFS wagers are rejected after the database betting deadline', async () => {
@@ -306,6 +319,7 @@ test('VFS accumulator placement validates open distinct events and debits one co
         rows: [
           {
             round_id: 'round-1',
+            league_code: 'UCL',
             round_status: 'BETTING',
             betting_open: true,
             market_id: 'market-1',
@@ -315,6 +329,7 @@ test('VFS accumulator placement validates open distinct events and debits one co
           },
           {
             round_id: 'round-2',
+            league_code: 'EPL',
             round_status: 'BETTING',
             betting_open: true,
             market_id: 'market-2',
@@ -392,6 +407,10 @@ test('VFS accumulator placement validates open distinct events and debits one co
   assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO vfs_accumulator_legs')).length, 2);
   assert.ok(statements.some(({ sql, values }) =>
     sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'VFS_STAKE'
+  ));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('UPDATE vfs_rounds') && sql.includes("SET status = 'RUNNING'") &&
+      values?.[0] === 'round-1' && values?.[1] === 60_000
   ));
 });
 

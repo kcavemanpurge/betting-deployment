@@ -4,6 +4,8 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 export const MONEY_SCALE = 10_000n;
 export const INITIAL_PROMO_UNITS = 10_000_000n;
 const MAX_STAKE_UNITS = 100_000_000_000n;
+const INTERNATIONAL_VFS_CODES = new Set(['UCL', 'UEL', 'CWC', 'UNL', 'AFCON']);
+const INTERNATIONAL_VFS_MATCH_DURATION_MS = 60_000;
 
 export class DomainError extends Error {
   constructor(
@@ -505,8 +507,9 @@ export async function placeVirtualFootballWager(
     const roundResult = await client.query<{
       status: string;
       betting_open: boolean;
+      league_code: string;
     }>(
-      `SELECT status, betting_closes_at > NOW() AS betting_open
+      `SELECT status, league_code, betting_closes_at > NOW() AS betting_open
        FROM vfs_rounds WHERE round_id = $1 FOR UPDATE`,
       [input.roundId]
     );
@@ -559,6 +562,19 @@ export async function placeVirtualFootballWager(
     const wager = wagerResult.rows[0];
     if (!wager) throw new Error('Virtual football wager could not be created.');
     await debitStake(client, user, stake, wager.wager_id, 'VFS');
+    if (INTERNATIONAL_VFS_CODES.has(round.league_code)) {
+      const started = await client.query(
+        `UPDATE vfs_rounds
+         SET status = 'RUNNING', betting_closes_at = NOW(), started_at = NOW(),
+             settles_at = NOW() + ($2 * INTERVAL '1 millisecond')
+         WHERE round_id = $1 AND status = 'BETTING'
+         RETURNING round_id`,
+        [input.roundId, INTERNATIONAL_VFS_MATCH_DURATION_MS]
+      );
+      if (started.rowCount !== 1) {
+        throw new DomainError('The international match could not start after your wager.', 409);
+      }
+    }
     return wagerResponse(wager);
   });
 }
@@ -597,6 +613,7 @@ export async function placeVirtualFootballAccumulator(
     const markets = input.selections.map(({ marketId }) => marketId);
     const marketResult = await client.query<{
       round_id: string;
+      league_code: string;
       betting_open: boolean;
       round_status: string;
       market_id: string;
@@ -604,7 +621,7 @@ export async function placeVirtualFootballAccumulator(
       selection_key: string;
       odds_x10000: string;
     }>(
-      `SELECT r.round_id, r.status AS round_status,
+      `SELECT r.round_id, r.league_code, r.status AS round_status,
               r.betting_closes_at > NOW() AS betting_open,
               m.vfs_market_id AS market_id, m.status AS market_status,
               m.selection_key, m.odds_x10000
@@ -675,6 +692,20 @@ export async function placeVirtualFootballAccumulator(
           market.odds_x10000
         ]
       );
+    }
+    for (const market of selectedMarkets) {
+      if (!INTERNATIONAL_VFS_CODES.has(market.league_code)) continue;
+      const started = await client.query(
+        `UPDATE vfs_rounds
+         SET status = 'RUNNING', betting_closes_at = NOW(), started_at = NOW(),
+             settles_at = NOW() + ($2 * INTERVAL '1 millisecond')
+         WHERE round_id = $1 AND status = 'BETTING'
+         RETURNING round_id`,
+        [market.round_id, INTERNATIONAL_VFS_MATCH_DURATION_MS]
+      );
+      if (started.rowCount !== 1) {
+        throw new DomainError('An international accumulator match could not start after your wager.', 409);
+      }
     }
     return wagerResponse(wager);
   });

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090d13">
-  <meta name="description" content="Sovereign Bets: sports markets, Aviator flight, and virtual football.">
+  <meta name="description" content="Sovereign Bets: sports markets, international virtual football, Aviator, and original casino games.">
   <title>Sovereign Bets | Sportsbook</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -26,6 +26,18 @@
         <button id="sign-out" class="button button-outline" type="button" hidden>Sign out</button>
       </div>
     </div>
+    <nav class="primary-nav" aria-label="Primary navigation">
+      <a href="#market-board" data-view="markets"><span>⌂</span>Lobby</a>
+      <a href="#live-events" data-view="live"><span>◉</span>Live</a>
+      <a href="#all-sports" data-view="sports"><span>▦</span>Upcoming</a>
+      <a href="#favourite-events" data-view="favorites"><span>☆</span>Favourites</a>
+      <a href="#virtual-football" data-open-view="vfs-international"><span>⚽</span>International VFL</a>
+      <a href="#aviator" data-open-view="aviator"><span>✈</span>Aviator</a>
+      <a href="#spin-match" data-open-view="spin-match"><span>◉</span>Spin Match</a>
+      <a href="#jet-game" data-open-view="jet-game"><span>✈</span>Sovereign Jet</a>
+      <a href="#double-spin" data-open-view="double-spin"><span>◎</span>Double Spin</a>
+      <a href="#account" data-view="account"><span>♙</span>My Bets</a>
+    </nav>
   </header>
 
   <dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-dialog-title">
@@ -95,7 +107,7 @@
         </div>
         <div class="hub-status-row" aria-label="Game Arena status">
           <span><i></i>AVIATOR <strong>LIVE FLIGHT</strong></span>
-          <span>VIRTUAL FOOTBALL <strong id="hub-vfs-status">CONNECTING</strong></span>
+          <span>INTERNATIONAL VFL <strong id="hub-vfs-status">CONNECTING</strong></span>
         </div>
         <div class="hub-destinations">
           <a class="hub-card" href="#aviator" data-open-view="aviator">
@@ -519,7 +531,10 @@
           </label>
           <span id="vfs-matchday-clock" class="vfs-matchday-clock">--:--</span>
         </div>
-        <p id="vfs-message" class="vfs-message" role="status">Browse scheduled virtual football matches, scores, and standings.</p>
+        <p id="vfs-message" class="vfs-message" role="status">Browse virtual football matches, scores, and standings.</p>
+        <p id="vfs-instant-rule" class="vfs-message vfs-instant-rule" hidden>
+          International matches start as soon as your first wager is accepted, then settle after a 60-second live visual.
+        </p>
         <button id="vfs-sign-in" class="button button-outline" type="button">Sign in to place virtual wagers</button>
         <div id="vfs-market-tabs" class="vfs-market-tabs" role="tablist" aria-label="Virtual football markets">
           <button type="button" role="tab" data-vfs-market="MATCH_RESULT" aria-selected="true">1X2 Winner</button>
@@ -719,7 +734,7 @@
               <button type="button" data-stake="max">MAX</button>
             </div>
             <div class="potential-return"><span>EST. RETURN</span><strong id="vfs-return">$0.00</strong></div>
-            <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Place VFL wager</button>
+            <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Stake &amp; start match</button>
             <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
           </form>
           <button id="vfs-place-bet" class="button button-primary vfs-place-bet" type="button" disabled>Review selections</button>
@@ -729,16 +744,13 @@
   </div>
   <nav class="mobile-bottom-nav" aria-label="Quick navigation">
     <a href="#market-board" data-view="markets"><span>⌂</span>Lobby</a>
-    <a href="#all-sports" data-view="sports"><span>▦</span>Upcoming</a>
-    <a href="#live-events" data-view="live"><span>◉</span>Live</a>
-    <a href="#favourite-events" data-view="favorites"><span>☆</span>Saved</a>
     <button id="mobile-slip-link" type="button"><span>＋</span>Slip</button>
     <a href="#account" data-view="account"><span>♙</span>My Bets</a>
   </nav>
   <footer class="site-footer">
     <div class="footer-brand"><strong>SOVEREIGN <i>BETS</i></strong><span>Sports, virtual football and live play.</span></div>
     <div class="footer-links">
-      <div><strong>SPORTSBOOK</strong><a href="#market-board" data-view="markets">Lobby</a><a href="#live-events" data-view="live">Live events</a><a href="#all-sports" data-view="sports">Upcoming events</a></div>
+      <div><strong>SPORTSBOOK</strong><a href="#market-board" data-view="markets">Lobby</a><a href="#all-sports" data-view="sports">Upcoming events</a></div>
       <div><strong>GAMES</strong><a href="#virtual-football" data-open-view="vfs-international">International VFL</a><a href="#aviator" data-open-view="aviator">Aviator</a><a href="#spin-match" data-open-view="spin-match">Spin Match</a><a href="#jet-game" data-open-view="jet-game">Sovereign Jet</a><a href="#double-spin" data-open-view="double-spin">Double Spin</a></div>
       <div><strong>ACCOUNT</strong><a href="#account" data-view="account">My Bets &amp; history</a><a href="#account" data-open-view="account">Withdrawals</a></div>
     </div>

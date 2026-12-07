@@ -207,6 +207,7 @@ const elements = {
   vfsCount: byId('vfs-count'),
   vfsLeagueSelect: byId('vfs-league-select'),
   vfsInternationalSwitcher: byId('vfs-international-switcher'),
+  vfsInstantRule: byId('vfs-instant-rule'),
   vfsSeasonTag: byId('vfs-season-tag'),
   vfsMatchdaySelect: byId('vfs-matchday-select'),
   vfsMatchdayClock: byId('vfs-matchday-clock'),
@@ -788,7 +789,7 @@ function selectSlipType(type) {
     !['markets', 'sports', 'live', 'favorites'].includes(activeView);
   elements.vfsSubmit.textContent = selectedVfsMarkets.length > 1
     ? 'Place VFS accumulator'
-    : 'Place VFS wager';
+    : vfsInternationalMode ? 'Stake & start match' : 'Place VFL wager';
   elements.footballSubmit.textContent = selectedSportsMarkets.length > 1
     ? 'Place sports accumulator'
     : 'Place wager';
@@ -1723,6 +1724,7 @@ function renderVirtualFootballState(payload) {
   elements.vfsEyebrow.textContent = vfsInternationalMode
     ? 'INTERNATIONAL VIRTUAL FOOTBALL · FIVE COMPETITIONS'
     : 'VIRTUAL FOOTBALL · SCHEDULED LEAGUES';
+  elements.vfsInstantRule.hidden = !vfsInternationalMode;
   const leagueRounds = rounds.filter((round) =>
     activeVfsLeagueCode === 'ALL' || String(round.league_code ?? '') === activeVfsLeagueCode
   );
@@ -2858,7 +2860,7 @@ function setActiveView(view, selectedLink = null) {
     ? selectedLink.dataset.view ?? selectedLink.dataset.openView
     : navView;
   for (const link of document.querySelectorAll(
-    '.left-nav .nav-link, .mobile-bottom-nav a'
+    '.left-nav .nav-link, .primary-nav a, .mobile-bottom-nav a'
   )) {
     const isSelected = (link.dataset.view ?? link.dataset.openView) === selectedNavView;
     link.classList.toggle('active', isSelected);
@@ -3601,7 +3603,7 @@ elements.vfsSignIn.addEventListener('click', () => {
 });
 elements.refreshKycQueue.addEventListener('click', () => void loadKycQueue());
 document.querySelectorAll(
-  '.left-nav .nav-link, .mobile-bottom-nav a, .site-footer [data-view]'
+  '.left-nav .nav-link, .primary-nav a, .mobile-bottom-nav a, .site-footer [data-view]'
 ).forEach((link) => {
   link.addEventListener('click', (event) => {
     event.preventDefault();
