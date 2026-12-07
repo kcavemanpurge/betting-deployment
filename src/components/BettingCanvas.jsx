@@ -1,105 +1,157 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { sound } from '../utils/audio.js';
 import {
+  Plane,
   Zap,
-  Lock,
-  Unlock,
+  CheckCircle,
+  AlertTriangle,
+  ShieldCheck,
   Clock,
+  Unlock,
+  Lock,
+  Timer,
+  User,
+  Sparkles,
   MessageSquare,
   Send,
   Trash2,
 } from 'lucide-react';
 
-const MAX_DESTINATION_MULTIPLIER = 10000.0;
-const COUNTDOWN_SECONDS = 10;
-const EPHEMERAL_CHAT_PREFIX = 'sovereign_canvas_ephemeral_chat::';
+const EPHEMERAL_CHAT_PREFIX = 'sovereign_aviator_ephemeral_chat::';
 
-function getChatKey(userId) {
-  const clean = (userId || '').trim();
+export interface AviatorSettlementRecord {
+  id: string;
+  session_id: string;
+  user_id: string;
+  wager_amount: string;
+  multiplier: string;
+  payout_amount: string;
+  status: 'SETTLED';
+  created_at: string;
+}
+
+export interface AviatorEngineProps {
+  userId?: string;
+  initialBalance?: number;
+  externalBalance?: number | null;
+  onBalanceChange?: (newBalance: number) => void;
+  onSettlementComplete?: (record: AviatorSettlementRecord) => void;
+  onOpenProfile?: () => void;
+  boostMultiplier?: number | null;
+}
+
+interface ChatMessage {
+  id: string;
+  sender: string;
+  avatarBadge: string;
+  text: string;
+  time: string;
+}
+
+type FlightPhase = 'IDLE' | 'CALM_DOWN' | 'FLYING' | 'LOCKED' | 'CRASHED';
+
+function getChatStorageKey(userId: string): string | null {
+  const clean = userId.trim();
   return clean ? `${EPHEMERAL_CHAT_PREFIX}${clean}` : null;
 }
 
-function scaleMultiplierToY(mult, height) {
-  const safeMult = Math.max(1, Number(mult) || 1);
-  const progress = Math.min(1, Math.log10(safeMult) / Math.log10(MAX_DESTINATION_MULTIPLIER));
-  const topPadding = 24;
-  const bottomPadding = 18;
-  const usableHeight = Math.max(60, height - topPadding - bottomPadding);
-  return height - bottomPadding - progress * usableHeight;
+function generateCrashPoint(): number {
+  const r = Math.random();
+  if (r < 0.04) return 1.0;
+  const val = (100 * 0.96) / (100 * (1 - r));
+  return Math.min(25.0, Number(Math.max(1.01, val).toFixed(2)));
 }
 
-export function BettingCanvas({
-  userId = '',
-  wagerAmount = 0,
-  onSettlementComplete = () => {},
-  autoCashoutMultiplier = null,
-  maxTrajectoryCap = MAX_DESTINATION_MULTIPLIER,
-}) {
-  const canvasRef = useRef(null);
-
-  const [multiplier, setMultiplier] = useState(1.0);
-  const [isRunning, setIsRunning] = useState(false);
-  const [isCrashed, setIsCrashed] = useState(false);
-  const [hasCashedOutThisRound, setHasCashedOutThisRound] = useState(false);
-
-  // Next-flight countdown & queued stake state
-  const [countdown, setCountdown] = useState(0);
-  const [queuedForNextFlight, setQueuedForNextFlight] = useState(false);
-
-  // Flexible user-controlled Auto-Lock state
-  const [autoLockEnabled, setAutoLockEnabled] = useState(false);
-  const [autoTargetInput, setAutoTargetInput] = useState(
-    autoCashoutMultiplier ? String(autoCashoutMultiplier) : '3.00'
-  );
-
-  // Ephemeral user-scoped session chat (empty when no user; deleted on exit)
-  const cleanUserId = (userId || '').trim();
-  const hasActiveUser = Boolean(cleanUserId);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatInput, setChatInput] = useState('');
-  const [chatMessages, setChatMessages] = useState([]);
-
-  const [settlementStatus, setSettlementStatus] = useState(null);
-  const [settledData, setSettledData] = useState(null);
-
-  const stateRef = useRef({
-    isRunning: false,
-    currentMult: 1.0,
-    crashPoint: 1.0,
-    particles: [],
-    cashedOut: false,
-  });
-
-  const activeStakeRef = useRef(0);
-  const queuedStakeRef = useRef(0);
-
-  useEffect(() => {
-    if (autoCashoutMultiplier !== null && autoCashoutMultiplier !== undefined) {
-      const parsed = Number(autoCashoutMultiplier);
-      if (Number.isFinite(parsed) && parsed >= 1.01) {
-        setAutoTargetInput(parsed.toFixed(2));
-        setAutoLockEnabled(true);
+async function postSettlement(payload: {
+  sessionId: string;
+  userId: string;
+  wagerAmount: number;
+  multiplier: number;
+  triggerType: string;
+}): Promise<{ settlementId?: string; timestamp?: string }> {
+  const endpoints = ['/api/settle', '/.netlify/functions/settle'];
+  for (const url of endpoints) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        return (await res.json()) as { settlementId?: string; timestamp?: string };
       }
+    } catch {
+      // Try next endpoint or fall back to local settlement
     }
-  }, [autoCashoutMultiplier]);
+  }
+  return {};
+}
 
-  // Only allow session chat history when a userId exists; never store history without a user
+export const AviatorEngine: React.FC<AviatorEngineProps> = ({
+  userId = '',
+  initialBalance = 0,
+  externalBalance,
+  onBalanceChange,
+  onSettlementComplete,
+  onOpenProfile,
+  boostMultiplier = null,
+}) => {
+  const [balance, setBalance] = useState<number>(externalBalance ?? initialBalance);
+
+  const [wagerStake, setWagerStake] = useState<number>(10.0);
+  const [targetOdds, setTargetOdds] = useState<number>(2.0);
+  const [autoLoop, setAutoLoop] = useState<boolean>(false);
+  const [accaBoostActive, setAccaBoostActive] = useState<boolean>(false);
+
+  const countdownDuration = 10;
+  const [calmDownRemaining, setCalmDownRemaining] = useState<number | null>(null);
+  const [isBettingUnlocked, setIsBettingUnlocked] = useState<boolean>(true);
+  const [flightPhase, setFlightPhase] = useState<FlightPhase>('IDLE');
+
+  const [multiplier, setMultiplier] = useState<number>(1.0);
+  const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [settlementLog, setSettlementLog] = useState<string>('');
+
+  const cleanUserId = userId.trim();
+  const hasActiveUser = Boolean(cleanUserId);
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [chatInput, setChatInput] = useState<string>('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+
+  const hasSettledRef = useRef<boolean>(false);
+  const crashPointRef = useRef<number>(2.0);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
+
   useEffect(() => {
-    const key = getChatKey(cleanUserId);
+    if (externalBalance !== undefined && externalBalance !== null) {
+      setBalance(externalBalance);
+    }
+  }, [externalBalance]);
+
+  useEffect(() => {
+    if (boostMultiplier && boostMultiplier > 1.0) {
+      setTargetOdds(Number(boostMultiplier.toFixed(2)));
+      setAccaBoostActive(true);
+    }
+  }, [boostMultiplier]);
+
+  useEffect(() => {
+    const key = getChatStorageKey(cleanUserId);
     if (!key) {
       setChatMessages([]);
       return;
     }
     try {
-      const raw = sessionStorage.getItem(key);
-      setChatMessages(raw ? JSON.parse(raw) : []);
+      const saved = sessionStorage.getItem(key);
+      setChatMessages(saved ? (JSON.parse(saved) as ChatMessage[]) : []);
     } catch {
       setChatMessages([]);
     }
   }, [cleanUserId]);
 
   useEffect(() => {
-    const key = getChatKey(cleanUserId);
+    const key = getChatStorageKey(cleanUserId);
     if (!key) return;
     try {
       sessionStorage.setItem(key, JSON.stringify(chatMessages));
@@ -108,8 +160,8 @@ export function BettingCanvas({
     }
   }, [cleanUserId, chatMessages]);
 
-  const wipeSessionChat = useCallback(() => {
-    const key = getChatKey(cleanUserId);
+  const clearEphemeralSessionChat = useCallback(() => {
+    const key = getChatStorageKey(cleanUserId);
     setChatMessages([]);
     if (key) {
       try {
@@ -120,12 +172,11 @@ export function BettingCanvas({
     }
   }, [cleanUserId]);
 
-  // Delete session chat history on user exit / unmount / page close
   useEffect(() => {
-    const key = getChatKey(cleanUserId);
+    const key = getChatStorageKey(cleanUserId);
     if (!key) return;
 
-    const handleExit = () => {
+    const purgeOnExit = () => {
       try {
         sessionStorage.removeItem(key);
       } catch {
@@ -133,430 +184,399 @@ export function BettingCanvas({
       }
     };
 
-    window.addEventListener('pagehide', handleExit);
-    window.addEventListener('beforeunload', handleExit);
+    window.addEventListener('pagehide', purgeOnExit);
+    window.addEventListener('beforeunload', purgeOnExit);
     return () => {
-      window.removeEventListener('pagehide', handleExit);
-      window.removeEventListener('beforeunload', handleExit);
-      handleExit();
+      window.removeEventListener('pagehide', purgeOnExit);
+      window.removeEventListener('beforeunload', purgeOnExit);
+      purgeOnExit();
     };
   }, [cleanUserId]);
 
-  const handleSendChatMessage = (e) => {
+  const handleSendChat = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!hasActiveUser) return;
-    const text = chatInput.trim();
-    if (!text) return;
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
 
     setChatMessages((prev) => [
       ...prev,
       {
-        id: `chat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        userId: cleanUserId,
-        avatarCode: cleanUserId.slice(0, 2).toUpperCase(),
-        text,
-        ts: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sender: cleanUserId,
+        avatarBadge: cleanUserId.slice(0, 2).toUpperCase(),
+        text: trimmed,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
     setChatInput('');
   };
 
-  const parsedAutoTarget = () => {
-    const val = Number(autoTargetInput);
-    if (!Number.isFinite(val) || val < 1.01) return null;
-    return Math.min(maxTrajectoryCap, Number(val.toFixed(2)));
-  };
-
-  const generateCrashMultiplier = useCallback(() => {
-    const r = Math.random();
-    if (r < 0.03) return 1.0;
-
-    const tailRoll = Math.random();
-    let rawMult;
-    if (tailRoll > 0.996) {
-      const deepRatio = Math.random() ** 2.4;
-      rawMult = 50 + deepRatio * (maxTrajectoryCap - 50);
-    } else if (tailRoll > 0.94) {
-      rawMult = 10 + (Math.random() ** 1.8) * 240;
-    } else {
-      rawMult = 0.96 / Math.max(0.001, 1 - r * 0.92);
-    }
-
-    return Math.min(maxTrajectoryCap, Math.max(1.01, Number(rawMult.toFixed(2))));
-  }, [maxTrajectoryCap]);
-
-  const executeSettlement = useCallback(
-    async (forcedMultiplier = null, triggerLabel = 'MANUAL CASHOUT') => {
-      if (!stateRef.current.isRunning || stateRef.current.cashedOut) return;
-
-      stateRef.current.cashedOut = true;
-      stateRef.current.isRunning = false;
-      setHasCashedOutThisRound(true);
-      setIsRunning(false);
-
-      const rawMult = forcedMultiplier !== null ? forcedMultiplier : stateRef.current.currentMult;
-      const finalMult = Math.min(
-        maxTrajectoryCap,
-        Math.max(1.01, Number(Number(rawMult).toFixed(2)))
-      );
-      setMultiplier(finalMult);
-
-      sound.playCashout();
-
-      const sessionId = `aviator_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-      const stake = Number(activeStakeRef.current || wagerAmount || 0);
-      const startTime = performance.now();
-
-      try {
-        const res = await fetch('/.netlify/functions/settle', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId,
-            userId: cleanUserId,
-            wagerAmount: stake,
-            multiplier: finalMult,
-            triggerType: triggerLabel,
-          }),
-        });
-
-        const elapsed = Math.round(performance.now() - startTime);
-        const data = await res.json().catch(() => ({}));
-
-        if (res.ok && (data.ok || data.success)) {
-          const payout = Number(data.payoutAmount ?? stake * finalMult).toFixed(2);
-          setSettlementStatus(
-            `[${triggerLabel}] SETTLED: +$${payout} @ ${finalMult.toFixed(2)}x (${elapsed}ms)`
-          );
-          const record = {
-            id: data.settlementId || sessionId,
-            session_id: sessionId,
-            user_id: cleanUserId,
-            wager_amount: stake.toFixed(2),
-            multiplier: finalMult.toFixed(2),
-            payout_amount: payout,
-            status: 'SETTLED',
-            created_at: data.timestamp || new Date().toISOString(),
-          };
-          setSettledData(record);
-          onSettlementComplete(record);
-        } else {
-          setSettlementStatus(`REJECTED: ${data.error || 'Settlement rejected by server'}`);
-        }
-      } catch {
-        setSettlementStatus(`NETWORK ERROR: Unable to verify settlement on server for ${sessionId}`);
-      }
+  const updateBalance = useCallback(
+    (newBal: number) => {
+      const clamped = Number(Math.max(0, newBal).toFixed(2));
+      setBalance(clamped);
+      onBalanceChange?.(clamped);
     },
-    [cleanUserId, wagerAmount, maxTrajectoryCap, onSettlementComplete]
+    [onBalanceChange]
   );
 
-  const launchFlightWithStake = useCallback(
-    (stakeToUse) => {
-      const cleanStake = Number(stakeToUse) || 0;
-      if (!cleanUserId || cleanStake <= 0) {
-        setSettlementStatus('Sign in and set a positive stake (> $0) before launching.');
-        setQueuedForNextFlight(false);
-        return;
-      }
+  const clearCountdownTimer = useCallback(() => {
+    if (countdownIntervalRef.current !== null) {
+      window.clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+  }, []);
 
-      activeStakeRef.current = cleanStake;
-      queuedStakeRef.current = 0;
-      setQueuedForNextFlight(false);
-      setCountdown(0);
-      setSettlementStatus(null);
-      setSettledData(null);
-      setIsCrashed(false);
-      setHasCashedOutThisRound(false);
-      setMultiplier(1.0);
+  useEffect(() => {
+    return () => {
+      clearCountdownTimer();
+    };
+  }, [clearCountdownTimer]);
 
-      const targetCrash = generateCrashMultiplier();
-      stateRef.current = {
-        isRunning: true,
-        currentMult: 1.0,
-        crashPoint: targetCrash,
-        particles: [],
-        cashedOut: false,
-      };
+  const launchFlight = useCallback(() => {
+    if (balance < wagerStake) {
+      setSettlementLog('ERROR: Insufficient balance for stake');
+      setFlightPhase('IDLE');
+      setCalmDownRemaining(null);
+      setIsBettingUnlocked(true);
+      return;
+    }
 
-      setIsRunning(true);
+    clearCountdownTimer();
+    setCalmDownRemaining(null);
+    setIsBettingUnlocked(false);
+
+    const nextBal = Number((balance - wagerStake).toFixed(2));
+    updateBalance(nextBal);
+
+    crashPointRef.current = generateCrashPoint();
+    setMultiplier(1.0);
+    setIsRunning(true);
+    setFlightPhase('FLYING');
+    setSettlementLog('');
+    hasSettledRef.current = false;
+    sound.playLaunchWhoosh();
+  }, [balance, wagerStake, clearCountdownTimer, updateBalance]);
+
+  const startCalmDownCountdown = useCallback(
+    (durationOverride: number | null = null) => {
+      clearCountdownTimer();
+      const duration = durationOverride ?? countdownDuration;
+      setCalmDownRemaining(duration);
+      setFlightPhase('CALM_DOWN');
+      setIsBettingUnlocked(true);
+      sound.playCountdownTick(duration);
+
+      let count = duration;
+      countdownIntervalRef.current = window.setInterval(() => {
+        count -= 1;
+        if (count > 0) {
+          setCalmDownRemaining(count);
+          sound.playCountdownTick(count);
+        } else {
+          clearCountdownTimer();
+          setCalmDownRemaining(0);
+          window.setTimeout(() => {
+            launchFlight();
+          }, 150);
+        }
+      }, 1000);
     },
-    [cleanUserId, generateCrashMultiplier]
+    [countdownDuration, clearCountdownTimer, launchFlight]
+  );
+
+  const cancelCountdown = useCallback(() => {
+    clearCountdownTimer();
+    setCalmDownRemaining(null);
+    setFlightPhase('IDLE');
+    setIsBettingUnlocked(true);
+  }, [clearCountdownTimer]);
+
+  const executeSettlement = useCallback(
+    async (finalMult: number, triggerType: string) => {
+      const sessionId = `aviator_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const payout = Number((wagerStake * finalMult).toFixed(2));
+      setFlightPhase('LOCKED');
+      sound.playCashout();
+
+      const data = await postSettlement({
+        sessionId,
+        userId: cleanUserId,
+        wagerAmount: wagerStake,
+        multiplier: finalMult,
+        triggerType,
+      });
+
+      const settlementId = data.settlementId ?? sessionId;
+      const timestamp = data.timestamp ?? new Date().toISOString();
+
+      const settledBal = Number((balance + payout).toFixed(2));
+      updateBalance(settledBal);
+      setSettlementLog(`[${triggerType}] SETTLED: +$${payout.toFixed(2)} @ ${finalMult.toFixed(2)}x`);
+
+      onSettlementComplete?.({
+        id: settlementId,
+        session_id: sessionId,
+        user_id: cleanUserId,
+        wager_amount: wagerStake.toFixed(2),
+        multiplier: finalMult.toFixed(2),
+        payout_amount: payout.toFixed(2),
+        status: 'SETTLED',
+        created_at: timestamp,
+      });
+
+      if (autoLoop) {
+        window.setTimeout(() => {
+          startCalmDownCountdown();
+        }, 1200);
+      } else {
+        setIsBettingUnlocked(true);
+      }
+    },
+    [wagerStake, cleanUserId, balance, autoLoop, updateBalance, onSettlementComplete, startCalmDownCountdown]
   );
 
   useEffect(() => {
-    if (countdown <= 0 || isRunning) return;
-
-    const timer = setTimeout(() => {
-      if (countdown === 1) {
-        setCountdown(0);
-        if (queuedForNextFlight && queuedStakeRef.current > 0) {
-          launchFlightWithStake(queuedStakeRef.current);
-        }
-      } else {
-        setCountdown((prev) => prev - 1);
-      }
-    }, 1000);
-
-    return () => clearTimeout(timer);
-  }, [countdown, isRunning, queuedForNextFlight, launchFlightWithStake]);
-
-  const handlePrimaryAction = () => {
-    const stake = Number(wagerAmount) || 0;
-    if (!cleanUserId || stake <= 0) {
-      setSettlementStatus('Sign in and enter any positive stake amount to participate.');
-      return;
-    }
+    let animationId = 0;
+    let currentMult = 1.0;
 
     if (isRunning) {
-      queuedStakeRef.current = stake;
-      setQueuedForNextFlight((prev) => !prev);
-      setSettlementStatus(
-        !queuedForNextFlight
-          ? `NEXT FLIGHT QUEUED: $${stake.toFixed(2)} armed for next launch.`
-          : 'NEXT FLIGHT QUEUE CANCELLED.'
-      );
-      return;
+      hasSettledRef.current = false;
+
+      const tick = () => {
+        currentMult += 0.015;
+        const formattedMult = Number(currentMult.toFixed(2));
+        setMultiplier(formattedMult);
+
+        if (Math.floor(formattedMult * 10) % 5 === 0) {
+          sound.playVectorClimb(formattedMult);
+        }
+
+        if (formattedMult >= targetOdds && !hasSettledRef.current) {
+          hasSettledRef.current = true;
+          setIsRunning(false);
+          void executeSettlement(formattedMult, 'AUTO-LOCK HIT');
+          return;
+        }
+
+        if (formattedMult >= crashPointRef.current) {
+          hasSettledRef.current = true;
+          setIsRunning(false);
+          setFlightPhase('CRASHED');
+          sound.playCrash();
+          setSettlementLog(`CRASHED @ ${crashPointRef.current.toFixed(2)}x`);
+
+          if (autoLoop) {
+            window.setTimeout(() => {
+              startCalmDownCountdown();
+            }, 1200);
+          } else {
+            setIsBettingUnlocked(true);
+          }
+          return;
+        }
+
+        animationId = window.requestAnimationFrame(tick);
+      };
+
+      animationId = window.requestAnimationFrame(tick);
     }
 
-    if (countdown > 0) {
-      queuedStakeRef.current = stake;
-      setQueuedForNextFlight(true);
-      setSettlementStatus(`ARMED FOR NEXT FLIGHT ($${stake.toFixed(2)}) in ${countdown}s.`);
-      return;
-    }
-
-    launchFlightWithStake(stake);
-  };
+    return () => {
+      if (animationId) window.cancelAnimationFrame(animationId);
+    };
+  }, [isRunning, targetOdds, autoLoop, executeSettlement, startCalmDownCountdown]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    let animationId;
-
-    const targetAuto = autoLockEnabled ? parsedAutoTarget() : null;
+    if (!ctx) return;
+    let animId = 0;
 
     const render = () => {
       const width = canvas.width;
       const height = canvas.height;
 
-      // Sovereign dark ground
-      ctx.fillStyle = '#070c09';
-      ctx.fillRect(0, 0, width, height);
+      ctx.clearRect(0, 0, width, height);
 
-      // Subtle Sovereign coordinate plane
-      ctx.strokeStyle = 'rgba(163, 230, 53, 0.08)';
+      ctx.strokeStyle = 'rgba(163, 230, 53, 0.07)';
       ctx.lineWidth = 1;
-      for (let gx = 48; gx < width - 16; gx += 64) {
+      for (let gx = 40; gx < width; gx += 60) {
         ctx.beginPath();
-        ctx.moveTo(gx, 12);
-        ctx.lineTo(gx, height - 12);
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, height);
         ctx.stroke();
       }
-      for (let gy = 32; gy < height - 12; gy += 44) {
+      for (let gy = 32; gy < height; gy += 38) {
         ctx.beginPath();
-        ctx.moveTo(16, gy);
-        ctx.lineTo(width - 16, gy);
+        ctx.moveTo(0, gy);
+        ctx.lineTo(width, gy);
         ctx.stroke();
       }
 
-      const { isRunning: running, currentMult, crashPoint, cashedOut } = stateRef.current;
+      const multClamped = Math.min(10.0, multiplier);
+      const progress = (multClamped - 1.0) / 9.0;
+      const currentX = width * Math.min(0.92, 0.1 + progress * 0.82);
+      const currentY = height - progress * (height - 42) - 22;
 
-      if (running) {
-        const climbStep = 0.008 + Math.min(0.45, (currentMult - 1.0) * 0.004);
-        const nextMult = Math.min(
-          maxTrajectoryCap,
-          Number((currentMult + climbStep).toFixed(2))
-        );
-        stateRef.current.currentMult = nextMult;
-        setMultiplier(nextMult);
+      const strokeColor =
+        flightPhase === 'CRASHED'
+          ? '#f87171'
+          : flightPhase === 'LOCKED'
+            ? '#34d399'
+            : flightPhase === 'CALM_DOWN'
+              ? '#facc15'
+              : '#bef264';
 
-        if (Math.floor(nextMult * 10) % 5 === 0) {
-          sound.playVectorClimb(nextMult);
-        }
+      const fillTop =
+        flightPhase === 'CRASHED'
+          ? 'rgba(248, 113, 113, 0.22)'
+          : flightPhase === 'LOCKED'
+            ? 'rgba(52, 211, 153, 0.22)'
+            : 'rgba(163, 230, 53, 0.22)';
 
-        if (targetAuto && !cashedOut && nextMult >= targetAuto) {
-          executeSettlement(targetAuto, `AUTO-LOCK ${targetAuto.toFixed(2)}x`);
-          return;
-        }
+      const grad = ctx.createLinearGradient(0, currentY, 0, height);
+      grad.addColorStop(0, fillTop);
+      grad.addColorStop(1, 'rgba(7, 12, 9, 0.0)');
 
-        if (nextMult >= crashPoint) {
-          stateRef.current.isRunning = false;
-          setIsRunning(false);
-          setIsCrashed(true);
-          sound.playCrash();
-          setSettlementStatus(
-            `FLIGHT ENDED AT ${nextMult.toFixed(2)}x — NEXT BOARDING IN ${COUNTDOWN_SECONDS}s`
-          );
-          setCountdown(COUNTDOWN_SECONDS);
-
-          const crashY = scaleMultiplierToY(nextMult, height);
-          for (let p = 0; p < 36; p++) {
-            stateRef.current.particles.push({
-              x: width - 16,
-              y: crashY,
-              vx: (Math.random() - 0.65) * 9,
-              vy: (Math.random() - 0.5) * 9,
-              life: 1.0,
-              color: '#f87171',
-            });
-          }
-          return;
-        }
-
-        if (Math.random() > 0.35) {
-          const currentY = scaleMultiplierToY(nextMult, height);
-          stateRef.current.particles.push({
-            x: width - 16 - Math.random() * 6,
-            y: currentY,
-            vx: -Math.random() * 3 - 1,
-            vy: (Math.random() - 0.5) * 2,
-            life: 1.0,
-            color: '#bef264',
-          });
-        }
-      }
-
-      const displayMult = stateRef.current.currentMult;
-      const targetY = scaleMultiplierToY(displayMult, height);
-      const startX = 16;
-      const endX = width - 16;
-      const startY = height - 18;
-
-      const strokeColor = isCrashed
-        ? '#f87171'
-        : hasCashedOutThisRound
-          ? '#34d399'
-          : '#bef264';
-
-      const fillTop = isCrashed
-        ? 'rgba(248, 113, 113, 0.22)'
-        : hasCashedOutThisRound
-          ? 'rgba(52, 211, 153, 0.22)'
-          : 'rgba(163, 230, 53, 0.22)';
-
-      const gradient = ctx.createLinearGradient(0, targetY, 0, height);
-      gradient.addColorStop(0, fillTop);
-      gradient.addColorStop(1, 'rgba(7, 12, 9, 0.0)');
-
-      ctx.fillStyle = gradient;
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.quadraticCurveTo(width * 0.55, startY, endX, targetY);
-      ctx.lineTo(endX, startY);
+      ctx.moveTo(16, height - 14);
+      ctx.quadraticCurveTo(currentX * 0.55, height - 14, currentX, currentY);
+      ctx.lineTo(currentX, height - 14);
       ctx.closePath();
       ctx.fill();
 
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.quadraticCurveTo(width * 0.55, startY, endX, targetY);
+      ctx.moveTo(16, height - 14);
+      ctx.quadraticCurveTo(currentX * 0.55, height - 14, currentX, currentY);
       ctx.stroke();
 
-      // Aim reticle + plane nose at the active aim spot
-      if (running || (!isCrashed && displayMult > 1)) {
-        const pitchAngle = Math.atan2(targetY - startY, endX - startX) * 0.65;
-        ctx.save();
-        ctx.translate(endX, targetY);
+      // Upgraded larger aircraft + aim reticle
+      const angle = Math.atan2(currentY - (height - 14), currentX - 16) * 0.65;
+      ctx.save();
+      ctx.translate(currentX, currentY);
 
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(0, 0, 12, 0, Math.PI * 2);
-        ctx.stroke();
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 18, 0, Math.PI * 2);
+      ctx.stroke();
 
-        ctx.beginPath();
-        ctx.moveTo(-17, 0);
-        ctx.lineTo(-8, 0);
-        ctx.moveTo(8, 0);
-        ctx.lineTo(17, 0);
-        ctx.moveTo(0, -17);
-        ctx.lineTo(0, -8);
-        ctx.moveTo(0, 8);
-        ctx.lineTo(0, 17);
-        ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-24, 0);
+      ctx.lineTo(-14, 0);
+      ctx.moveTo(14, 0);
+      ctx.lineTo(24, 0);
+      ctx.moveTo(0, -24);
+      ctx.lineTo(0, -14);
+      ctx.moveTo(0, 14);
+      ctx.lineTo(0, 24);
+      ctx.stroke();
 
-        ctx.rotate(pitchAngle);
-        ctx.fillStyle = '#facc15';
+      ctx.rotate(angle);
+
+      if (isRunning || flightPhase === 'FLYING') {
+        const flicker = 14 + Math.sin(performance.now() * 0.035) * 4;
+        ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
-        ctx.moveTo(10, 0);
-        ctx.lineTo(-5, -5.5);
-        ctx.lineTo(-2, 0);
-        ctx.lineTo(-5, 5.5);
+        ctx.moveTo(-18, 0);
+        ctx.lineTo(-18 - flicker, -4.5);
+        ctx.lineTo(-18 - flicker * 1.35, 0);
+        ctx.lineTo(-18 - flicker, 4.5);
         ctx.closePath();
         ctx.fill();
-
-        ctx.restore();
       }
 
-      for (let i = stateRef.current.particles.length - 1; i >= 0; i--) {
-        const p = stateRef.current.particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life -= 0.03;
+      ctx.fillStyle = '#14261b';
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(18, 0);
+      ctx.lineTo(-10, -17);
+      ctx.lineTo(-18, -15);
+      ctx.lineTo(-12, 0);
+      ctx.lineTo(-18, 15);
+      ctx.lineTo(-10, 17);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-        if (p.life <= 0) {
-          stateRef.current.particles.splice(i, 1);
-          continue;
-        }
+      ctx.beginPath();
+      ctx.moveTo(-11, -3);
+      ctx.lineTo(-20, -10);
+      ctx.lineTo(-22, -7);
+      ctx.lineTo(-15, 0);
+      ctx.lineTo(-22, 7);
+      ctx.lineTo(-20, 10);
+      ctx.lineTo(-11, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-        ctx.fillStyle = p.color;
-        ctx.globalAlpha = Math.max(0, p.life);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1.0;
-      }
+      ctx.fillStyle = strokeColor;
+      ctx.beginPath();
+      ctx.ellipse(-1, 0, 17, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-      if (running || stateRef.current.particles.length > 0) {
-        animationId = requestAnimationFrame(render);
+      ctx.fillStyle = '#ecfccb';
+      ctx.beginPath();
+      ctx.ellipse(5, 0, 6, 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+
+      if (isRunning) {
+        animId = window.requestAnimationFrame(render);
       }
     };
 
     render();
-    return () => cancelAnimationFrame(animationId);
-  }, [
-    isRunning,
-    isCrashed,
-    hasCashedOutThisRound,
-    autoLockEnabled,
-    autoTargetInput,
-    maxTrajectoryCap,
-    executeSettlement,
-  ]);
+    return () => {
+      if (animId) window.cancelAnimationFrame(animId);
+    };
+  }, [isRunning, multiplier, flightPhase]);
 
-  const stakeNum = Number(wagerAmount) || 0;
-  const stakeDisplay = stakeNum.toFixed(2);
-  const livePayout = (stakeNum * multiplier).toFixed(2);
+  const handleInstantAutoSettle = () => {
+    if (isRunning && !hasSettledRef.current) {
+      hasSettledRef.current = true;
+      setIsRunning(false);
+      void executeSettlement(multiplier, 'INSTANT AUTO-SETTLE');
+    }
+  };
 
   return (
-    <div className="flex flex-col items-center bg-[#070c09] p-5 sm:p-6 rounded-xl border border-lime-500/25 font-mono shadow-2xl relative overflow-hidden">
-      {/* Top Telemetry & Session Chat Toggle */}
-      <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-lime-200/70 uppercase tracking-widest pb-3 border-b border-lime-500/15 mb-4">
-        <span>SOVEREIGN VECTOR</span>
+    <div className="w-full max-w-2xl bg-[#070c09] text-lime-300 font-mono p-6 border border-lime-500/25 rounded-xl shadow-2xl">
+      <div className="flex justify-between items-center pb-4 mb-4 border-b border-lime-500/15">
+        <div>
+          <div className="flex items-center gap-2">
+            <Plane className="w-5 h-5 text-lime-400 transform -rotate-45" />
+            <h2 className="text-xl font-bold text-white tracking-widest">// AVIATOR ENGINE</h2>
+          </div>
+          <p className="text-xs text-lime-200/60 mt-0.5">SOVEREIGN VECTOR PLANE &amp; SETTLEMENT</p>
+        </div>
         <div className="flex items-center gap-3">
-          {countdown > 0 ? (
-            <span className="text-amber-400 flex items-center gap-1 font-bold">
-              <Clock className="w-3.5 h-3.5" /> NEXT FLIGHT IN {countdown}s
-            </span>
-          ) : (
-            <span>STAKE: ${stakeDisplay}</span>
-          )}
           <button
             type="button"
             onClick={() => setChatOpen((prev) => !prev)}
-            className="px-2.5 py-1 rounded bg-[#0d1711] hover:bg-[#14231a] text-lime-300 border border-lime-500/30 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+            className="px-2.5 py-1.5 rounded bg-[#0d1711] hover:bg-[#14231a] text-lime-300 border border-lime-500/30 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span>CHAT ({hasActiveUser ? chatMessages.length : 0})</span>
+            <span>SESSION CHAT ({hasActiveUser ? chatMessages.length : 0})</span>
           </button>
+          <div className="text-right">
+            <div className="text-xs text-lime-200/60">BALANCE</div>
+            <div className="text-2xl font-bold text-emerald-400">${balance.toFixed(2)}</div>
+          </div>
         </div>
       </div>
 
-      {/* Ephemeral Avatar Session Chat (Zero history without user; wiped on exit) */}
       {chatOpen && (
-        <div className="w-full max-w-xl mb-4 p-3.5 rounded-lg bg-[#0b130e] border border-lime-500/25 space-y-3">
+        <div className="mb-4 p-3.5 rounded-lg bg-[#0b130e] border border-lime-500/25 space-y-3">
           <div className="flex items-center justify-between border-b border-lime-500/15 pb-2">
             <div className="flex items-center gap-2 text-xs font-bold text-lime-300">
               <span className="w-6 h-6 rounded-full bg-lime-400 text-[#070c09] flex items-center justify-center font-black text-[11px]">
@@ -564,54 +584,54 @@ export function BettingCanvas({
               </span>
               <span>
                 {hasActiveUser
-                  ? `AVATAR SESSION: ${cleanUserId}`
-                  : 'NO USER — CHAT HISTORY DISABLED'}
+                  ? `ACTIVE AVATAR SESSION: ${cleanUserId}`
+                  : 'NO ACTIVE USER — SESSION HISTORY DISABLED'}
               </span>
             </div>
             {hasActiveUser && chatMessages.length > 0 && (
               <button
                 type="button"
-                onClick={wipeSessionChat}
+                onClick={clearEphemeralSessionChat}
                 className="text-[11px] text-amber-300 hover:text-amber-200 flex items-center gap-1 cursor-pointer"
               >
-                <Trash2 className="w-3 h-3" /> Clear Session
+                <Trash2 className="w-3 h-3" /> Wipe Session
               </button>
             )}
           </div>
 
           {!hasActiveUser ? (
             <div className="text-xs text-lime-200/50 py-3 text-center">
-              Set an active user ID to join the live avatar conversation. Without a user, no history is kept.
+              Sign in or set an active user ID to participate in the live avatar conversation. No history is stored without a user.
             </div>
           ) : (
             <>
               <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 text-xs">
                 {chatMessages.length === 0 ? (
                   <div className="text-lime-200/45 py-2 text-center">
-                    Active session only. Messages delete automatically when you exit the terminal.
+                    Session active. Messages stay only for this session and delete on terminal exit.
                   </div>
                 ) : (
-                  chatMessages.map((msg) => (
+                  chatMessages.map((m) => (
                     <div
-                      key={msg.id}
+                      key={m.id}
                       className="p-2 rounded bg-[#070c09] border border-lime-500/15 flex items-start justify-between gap-2"
                     >
                       <div>
-                        <span className="text-lime-400 font-bold mr-1.5">[{msg.avatarCode}]</span>
-                        <span className="text-white">{msg.text}</span>
+                        <span className="text-lime-400 font-bold mr-1.5">[{m.avatarBadge}]</span>
+                        <span className="text-white">{m.text}</span>
                       </div>
-                      <span className="text-[10px] text-lime-200/40 shrink-0">{msg.ts}</span>
+                      <span className="text-[10px] text-lime-200/40 shrink-0">{m.time}</span>
                     </div>
                   ))
                 )}
               </div>
 
-              <form onSubmit={handleSendChatMessage} className="flex gap-2">
+              <form onSubmit={handleSendChat} className="flex gap-2">
                 <input
                   type="text"
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Speak as current avatar..."
+                  placeholder="Message over current avatar..."
                   className="flex-1 bg-[#070c09] border border-lime-500/25 rounded px-3 py-1.5 text-xs text-white focus:border-lime-400 outline-none"
                 />
                 <button
@@ -626,154 +646,279 @@ export function BettingCanvas({
         </div>
       )}
 
-      {/* Trajectory Canvas */}
-      <div className="relative w-full max-w-xl">
-        <canvas
-          ref={canvasRef}
-          width={560}
-          height={320}
-          className="w-full bg-[#070c09] border border-lime-500/25 rounded-lg"
-        />
-
-        <div className="absolute top-4 right-4 flex flex-col items-end">
-          <span className="text-xs uppercase text-lime-200/60 tracking-wider">
-            {isRunning ? 'MULTIPLIER' : isCrashed ? 'CRASHED' : 'READY'}
-          </span>
-          <div
-            className={`text-4xl md:text-5xl font-black tracking-tight ${
-              isCrashed ? 'text-rose-400' : isRunning ? 'text-lime-300' : 'text-white'
-            }`}
-          >
-            {multiplier.toFixed(2)}x
+      {balance <= 0 && (
+        <div className="mb-4 p-3 rounded-lg bg-[#0d1711] border border-lime-500/20 text-lime-100/80 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>Balance is $0.00. Open Account to manage wallet or check eligibility for discretionary monthly allocation.</span>
           </div>
-          {isRunning && !hasCashedOutThisRound && (
-            <span className="text-xs text-emerald-400 mt-0.5">
-              LIVE PAYOUT: ${livePayout}
-            </span>
-          )}
-        </div>
-
-        {isCrashed && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/65 rounded-lg">
-            <div className="text-center px-6 py-4 bg-[#190c0e]/95 border border-rose-500/60 rounded text-rose-200">
-              <div className="text-2xl font-black tracking-widest text-rose-400 mb-1">CRASHED</div>
-              <div className="text-xs">
-                Ended at {multiplier.toFixed(2)}x
-                {countdown > 0 ? ` • Next launch in ${countdown}s` : ''}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Flexible Auto-Lock Configuration */}
-      <div className="w-full max-w-xl mt-4 p-3.5 rounded-lg bg-[#0b130e] border border-lime-500/20 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-xs font-bold text-lime-200 uppercase tracking-wider">
-            Auto-Lock Target (Any Odds)
-          </div>
-          <button
-            type="button"
-            onClick={() => setAutoLockEnabled((prev) => !prev)}
-            className={`px-3 py-1 rounded text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-              autoLockEnabled
-                ? 'bg-lime-400 text-[#070c09] hover:bg-lime-300'
-                : 'bg-[#132018] text-lime-200/80 hover:text-white border border-lime-500/25'
-            }`}
-          >
-            {autoLockEnabled ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-            {autoLockEnabled ? 'AUTO LOCKED (ACTIVE)' : 'AUTO UNLOCKED'}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {['1.50', '2.50', '3.00', '5.00', '10.00', '50.00'].map((preset) => (
+          {onOpenProfile && (
             <button
-              key={preset}
               type="button"
-              onClick={() => setAutoTargetInput(preset)}
-              className={`px-2.5 py-1 rounded text-xs font-bold border transition cursor-pointer ${
-                Number(autoTargetInput) === Number(preset)
-                  ? 'bg-lime-400/20 border-lime-400 text-lime-300'
-                  : 'bg-[#070c09] border-lime-500/15 text-lime-200/60 hover:text-white'
-              }`}
+              onClick={onOpenProfile}
+              className="px-3 py-1 rounded bg-[#14231a] hover:bg-[#1c3124] text-lime-300 border border-lime-500/30 font-bold text-[11px] uppercase transition cursor-pointer whitespace-nowrap"
             >
-              {preset}x
+              ACCOUNT
             </button>
-          ))}
-
-          <div className="flex items-center gap-1 ml-auto">
-            <input
-              type="number"
-              step="0.05"
-              min="1.01"
-              max={maxTrajectoryCap}
-              value={autoTargetInput}
-              onChange={(e) => setAutoTargetInput(e.target.value)}
-              aria-label="Custom Auto Cashout Multiplier"
-              className="w-28 bg-[#070c09] border border-lime-500/25 rounded px-2.5 py-1 text-xs font-bold text-lime-300 focus:outline-none focus:border-lime-400"
-            />
-            <span className="text-xs text-lime-200/60 font-bold">x</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Primary Flight & Cashout Controls */}
-      <div className="flex flex-wrap gap-3 mt-4 w-full max-w-xl justify-center">
-        {isRunning && !hasCashedOutThisRound && (
-          <button
-            type="button"
-            onClick={() => executeSettlement(null, 'INSTANT CASHOUT')}
-            className="flex-1 min-w-[200px] px-6 py-3.5 bg-lime-400 hover:bg-lime-300 text-[#070c09] font-black uppercase tracking-wider rounded transition cursor-pointer flex items-center justify-center gap-2"
-          >
-            <Zap className="w-5 h-5" />
-            CASHOUT ${livePayout} @ {multiplier.toFixed(2)}x
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={handlePrimaryAction}
-          className={`flex-1 min-w-[200px] px-6 py-3.5 font-extrabold uppercase tracking-wider rounded transition cursor-pointer ${
-            isRunning
-              ? queuedForNextFlight
-                ? 'bg-amber-400 hover:bg-amber-300 text-[#070c09]'
-                : 'bg-[#132018] hover:bg-[#1a2c21] text-amber-300 border border-amber-400/40'
-              : 'bg-emerald-500 hover:bg-emerald-400 text-[#070c09]'
-          }`}
-        >
-          {isRunning
-            ? queuedForNextFlight
-              ? `QUEUED FOR NEXT ($${stakeDisplay})`
-              : `BET NEXT FLIGHT ($${stakeDisplay})`
-            : countdown > 0
-              ? `BOARD NEXT (${countdown}s) • $${stakeDisplay}`
-              : `LAUNCH FLIGHT ($${stakeDisplay})`}
-        </button>
-      </div>
-
-      {settlementStatus && (
-        <div
-          className={`mt-4 p-3 rounded w-full max-w-xl text-center text-xs sm:text-sm font-semibold border ${
-            isCrashed || settlementStatus.startsWith('REJECTED') || settlementStatus.startsWith('NETWORK')
-              ? 'bg-rose-950/40 border-rose-500/40 text-rose-300'
-              : 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
-          }`}
-        >
-          <div>{settlementStatus}</div>
-          {settledData && (
-            <div className="text-xs text-lime-200/60 mt-1 flex justify-center gap-3">
-              <span>REF: {String(settledData.id).slice(0, 13)}</span>
-              <span>{new Date(settledData.created_at).toLocaleTimeString()}</span>
-            </div>
           )}
         </div>
       )}
 
-      {/* Mature Discretionary Policy Note */}
-      <div className="mt-5 pt-3 border-t border-lime-500/10 w-full max-w-xl text-[11px] text-lime-200/50 leading-relaxed">
-        Discretionary Monthly Allocation Policy: Any monthly reward grant is discretionary, subject to ledger standing, anti-abuse verification, and scheduled cycle review rather than an automatic guarantee.
+      {accaBoostActive && (
+        <div className="mb-3 p-2 rounded bg-[#0d1711] border border-lime-400/40 text-lime-200 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-lime-400" />
+            <span>
+              ACCUMULATOR BOOST: Target multiplier set to{' '}
+              <strong className="text-white">{targetOdds.toFixed(2)}x</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAccaBoostActive(false)}
+            className="text-[10px] text-lime-200/70 hover:text-white underline cursor-pointer"
+          >
+            Reset
+          </button>
+        </div>
+      )}
+
+      <div className="mb-4 p-2.5 rounded border flex flex-wrap items-center justify-between gap-2 text-xs bg-[#0c150f] border-lime-500/20">
+        <div className="flex items-center gap-2">
+          {isBettingUnlocked ? (
+            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-400 font-bold">
+              <Unlock className="w-3.5 h-3.5" />
+              BETTING UNLOCKED
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-amber-950/80 border border-amber-400/40 text-amber-300 font-bold">
+              <Lock className="w-3.5 h-3.5" />
+              FLIGHT IN PROGRESS
+            </span>
+          )}
+          <span className="text-lime-200/70 text-[11px]">
+            STAKE: <strong className="text-white">${wagerStake.toFixed(2)}</strong> @{' '}
+            <strong className="text-lime-300">{targetOdds.toFixed(2)}x</strong>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 text-lime-200/60 text-[10px] font-bold">
+          <Clock className="w-3 h-3 text-amber-400" />
+          PRE-FLIGHT: <strong className="text-amber-300">10 SECONDS</strong>
+        </div>
+      </div>
+
+      <div className="relative h-48 bg-[#0b130e] border border-lime-500/25 rounded mb-4 flex items-center justify-center overflow-hidden shadow-inner">
+        <canvas
+          ref={canvasRef}
+          width={580}
+          height={192}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        />
+
+        {flightPhase === 'CALM_DOWN' && calmDownRemaining !== null ? (
+          <div className="relative z-10 flex flex-col items-center justify-center animate-pulse">
+            <div className="text-xs uppercase tracking-widest text-amber-400 font-bold mb-1 flex items-center gap-1.5">
+              <Timer className="w-4 h-4 text-amber-400 animate-spin" /> TAKEOFF IN
+            </div>
+            <div className="text-6xl font-black text-amber-300 drop-shadow-lg tracking-wider">
+              {calmDownRemaining}
+              <span className="text-2xl text-amber-400">s</span>
+            </div>
+          </div>
+        ) : (
+          <div className="relative z-10 text-5xl font-extrabold text-white tracking-wider drop-shadow-md select-none">
+            {multiplier.toFixed(2)}
+            <span className="text-lime-400">x</span>
+          </div>
+        )}
+
+        {isRunning && (
+          <div className="absolute top-3 left-3 text-xs text-lime-300 animate-pulse flex items-center gap-1.5 z-10 bg-[#070c09]/85 px-2.5 py-1 rounded border border-lime-400/30">
+            <span className="w-2 h-2 rounded-full bg-lime-400 animate-ping" />
+            AIM LOCK ACTIVE
+          </div>
+        )}
+
+        {flightPhase === 'LOCKED' && !isRunning && (
+          <div className="absolute bottom-3 left-3 text-xs text-emerald-400 z-10 bg-[#070c09]/85 px-2.5 py-1 rounded border border-emerald-500/30 flex items-center gap-1">
+            <CheckCircle className="w-3.5 h-3.5" /> SETTLED
+          </div>
+        )}
+
+        {flightPhase === 'CRASHED' && !isRunning && (
+          <div className="absolute bottom-3 left-3 text-xs text-rose-400 z-10 bg-[#070c09]/85 px-2.5 py-1 rounded border border-rose-500/30 flex items-center gap-1">
+            <AlertTriangle className="w-3.5 h-3.5" /> CRASHED
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+        <div>
+          <div className="flex justify-between items-center mb-1">
+            <label htmlFor="aviator-target-odds" className="text-xs text-lime-200/70 font-bold">
+              AUTO-LOCK ODDS
+            </label>
+            <div className="flex gap-1">
+              {[1.5, 2.0, 3.0, 5.0].map((odds) => (
+                <button
+                  key={odds}
+                  type="button"
+                  onClick={() => setTargetOdds(odds)}
+                  disabled={flightPhase === 'FLYING'}
+                  className={`px-1.5 py-0.5 text-[10px] rounded cursor-pointer ${
+                    targetOdds === odds
+                      ? 'bg-lime-400 text-[#070c09] font-bold'
+                      : 'bg-[#132018] text-lime-200/70 hover:text-white'
+                  }`}
+                >
+                  {odds.toFixed(2)}x
+                </button>
+              ))}
+            </div>
+          </div>
+          <input
+            id="aviator-target-odds"
+            type="number"
+            step="0.10"
+            min="1.05"
+            value={targetOdds}
+            disabled={flightPhase === 'FLYING'}
+            onChange={(e) => setTargetOdds(parseFloat(e.target.value) || 1.1)}
+            className="w-full bg-[#0b130e] border border-lime-500/25 p-2 text-white font-bold rounded text-sm focus:border-lime-400 outline-none"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="aviator-wager-stake" className="text-xs text-lime-200/70 block mb-1 font-bold">
+            WAGER STAKE
+          </label>
+          <input
+            id="aviator-wager-stake"
+            type="number"
+            min="1"
+            value={wagerStake}
+            disabled={flightPhase === 'FLYING'}
+            onChange={(e) => setWagerStake(parseFloat(e.target.value) || 1)}
+            className="w-full bg-[#0b130e] border border-lime-500/25 p-2 text-white font-bold rounded text-sm focus:border-lime-400 outline-none"
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between mb-4 bg-[#0b130e] p-2.5 rounded border border-lime-500/20 text-xs">
+        <span className="text-lime-200/70 text-[11px] font-bold">QUICK STAKE:</span>
+        <div className="flex gap-1.5">
+          {[10, 25, 50, 100, 250].map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              onClick={() => setWagerStake(amt)}
+              disabled={flightPhase === 'FLYING'}
+              className={`px-2.5 py-1 text-xs rounded font-bold transition cursor-pointer ${
+                wagerStake === amt
+                  ? 'bg-lime-400 text-[#070c09]'
+                  : 'bg-[#132018] text-lime-200/80 hover:bg-[#1a2c21]'
+              }`}
+            >
+              ${amt}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1.5 ml-2 border-l border-lime-500/20 pl-2">
+          <input
+            type="checkbox"
+            id="autoloop-check"
+            checked={autoLoop}
+            onChange={(e) => setAutoLoop(e.target.checked)}
+            className="cursor-pointer accent-lime-400"
+          />
+          <label
+            htmlFor="autoloop-check"
+            className="text-[10px] text-lime-200/80 cursor-pointer font-bold select-none"
+          >
+            AUTO-LOOP
+          </label>
+        </div>
+      </div>
+
+      <div className="mb-4 space-y-2">
+        {flightPhase === 'FLYING' ? (
+          <button
+            type="button"
+            onClick={handleInstantAutoSettle}
+            className="w-full py-4 bg-lime-400 hover:bg-lime-300 text-[#070c09] font-extrabold text-base tracking-widest uppercase rounded shadow-lg shadow-lime-500/20 transition cursor-pointer active:scale-[0.99] flex items-center justify-center gap-2"
+          >
+            <Zap className="w-5 h-5 text-[#070c09]" />
+            CASHOUT NOW [${(wagerStake * multiplier).toFixed(2)} @ {multiplier.toFixed(2)}x]
+          </button>
+        ) : flightPhase === 'CALM_DOWN' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={launchFlight}
+              className="py-3.5 bg-lime-400 hover:bg-lime-300 text-[#070c09] font-extrabold text-sm tracking-wider uppercase rounded transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              <Plane className="w-4 h-4 transform -rotate-45" />
+              TAKEOFF NOW ({calmDownRemaining}s)
+            </button>
+            <button
+              type="button"
+              onClick={cancelCountdown}
+              className="py-3.5 bg-[#132018] hover:bg-[#1a2c21] text-lime-200 font-bold text-sm tracking-wider uppercase rounded border border-lime-500/25 transition cursor-pointer"
+            >
+              CANCEL
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => startCalmDownCountdown(countdownDuration)}
+              className="sm:col-span-2 py-4 bg-amber-400 hover:bg-amber-300 text-[#070c09] font-extrabold text-sm tracking-wider uppercase rounded transition cursor-pointer active:scale-[0.99] flex items-center justify-center gap-2"
+            >
+              <Clock className="w-4 h-4" />
+              START {countdownDuration}s COUNTDOWN (${wagerStake.toFixed(2)})
+            </button>
+            <button
+              type="button"
+              onClick={launchFlight}
+              className="py-4 bg-lime-400 hover:bg-lime-300 text-[#070c09] font-extrabold text-xs tracking-wider uppercase rounded transition cursor-pointer"
+            >
+              TAKEOFF
+            </button>
+          </div>
+        )}
+      </div>
+
+      {settlementLog && (
+        <div className="mb-4 p-2.5 bg-[#0b130e] border border-lime-500/25 text-emerald-400 text-xs rounded flex items-center justify-between">
+          <span>{settlementLog}</span>
+          <span className="text-[10px] text-lime-200/50">LEDGER</span>
+        </div>
+      )}
+
+      <div className="pt-4 border-t border-lime-500/15 flex items-center justify-between text-xs">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+          <span className="text-lime-200/70 text-[11px]">WITHDRAWALS &amp; ACCOUNT</span>
+        </div>
+        {onOpenProfile && (
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="px-3 py-1.5 rounded bg-[#0d1711] hover:bg-[#14231a] text-white border border-lime-500/30 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <User className="w-3.5 h-3.5" />
+            ACCOUNT &amp; WITHDRAWALS
+          </button>
+        )}
+      </div>
+
+      <div className="mt-3 pt-2 border-t border-lime-500/10 text-[11px] text-lime-200/50">
+        Discretionary Monthly Allocation Policy: Any monthly reward grant is discretionary and governed by ledger standing and scheduled cycle review.
       </div>
     </div>
   );
-}
+};
+
+export default AviatorEngine;

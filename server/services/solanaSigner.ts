@@ -22,8 +22,9 @@ export interface SignedSolanaTransaction {
 }
 
 function decodeSecretKey(value: string): Uint8Array {
-  const secretKey = Buffer.from(value, 'base64');
-  if (secretKey.toString('base64') !== value || secretKey.length !== 64) {
+  const trimmed = value.trim();
+  const secretKey = Buffer.from(trimmed, 'base64');
+  if (secretKey.toString('base64') !== trimmed || secretKey.length !== 64) {
     throw new Error('SOLANA_FEE_PAYER_SECRET_KEY must be a base64-encoded 64-byte Solana keypair.');
   }
   return secretKey;
@@ -44,8 +45,8 @@ export function loadSolanaKeypair(
     throw new Error('SOLANA_FEE_PAYER_SECRET_KEY is not a valid Ed25519 keypair.');
   }
   if (expectedPublicKey) {
-    validateSolanaPublicKey(expectedPublicKey);
-    if (expectedPublicKey !== keypair.publicKey.toBase58()) {
+    const normalizedExpected = validateSolanaPublicKey(expectedPublicKey);
+    if (normalizedExpected !== keypair.publicKey.toBase58()) {
       throw new Error('SOLANA_FEE_PAYER_SECRET_KEY does not match SOLANA_FEE_PAYER_PUBLIC_KEY.');
     }
   }
@@ -73,8 +74,8 @@ export function loadSolanaFeePayer(
 
   const publicKey = encodeBase58(publicKeyBytes);
   if (expectedPublicKey) {
-    validateSolanaPublicKey(expectedPublicKey);
-    if (expectedPublicKey !== publicKey) {
+    const normalizedExpected = validateSolanaPublicKey(expectedPublicKey);
+    if (normalizedExpected !== publicKey) {
       throw new Error('SOLANA_FEE_PAYER_PUBLIC_KEY does not match the configured fee-payer keypair.');
     }
   }
@@ -98,12 +99,26 @@ export function loadSolanaFeePayer(
   };
 }
 
+export function encodeSolanaSignature(signature: Uint8Array): string {
+  if (signature.length !== 64) throw new Error('An Ed25519 signature must be 64 bytes.');
+  return encodeBase58(signature);
+}
+
 export function signSolanaTransaction(
   transaction: Transaction,
   feePayer: Keypair
 ): SignedSolanaTransaction {
+  if (!transaction.feePayer) {
+    throw new Error('The Solana transaction is missing a feePayer public key.');
+  }
+  if (!transaction.recentBlockhash) {
+    throw new Error('The Solana transaction is missing a recentBlockhash.');
+  }
   transaction.sign(feePayer);
-  const signature = transaction.signature;
+  const feePayerSig = transaction.signatures.find((item) =>
+    item.publicKey.equals(feePayer.publicKey)
+  )?.signature;
+  const signature = feePayerSig ?? transaction.signature;
   if (!signature) throw new Error('The Solana transaction did not produce a fee-payer signature.');
   const rawTransaction = transaction.serialize({
     requireAllSignatures: true,
@@ -113,9 +128,4 @@ export function signSolanaTransaction(
     rawTransactionBase64: rawTransaction.toString('base64'),
     signature: encodeSolanaSignature(new Uint8Array(signature))
   };
-}
-
-export function encodeSolanaSignature(signature: Uint8Array): string {
-  if (signature.length !== 64) throw new Error('An Ed25519 signature must be 64 bytes.');
-  return encodeBase58(signature);
 }

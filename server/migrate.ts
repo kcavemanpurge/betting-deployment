@@ -42,7 +42,8 @@ async function main(): Promise<void> {
       '013_vfs_multi_matchdays_markets',
       '014_admin_withdrawal_pwa',
       '015_aviator_bet_queue',
-      '016_vfs_on_demand_matches'
+      '016_vfs_on_demand_matches',
+      '017_normalized_sports_feed'
     ]) {
       const applied = await client.query(
         'SELECT 1 FROM schema_migrations WHERE version = $1',

@@ -30,6 +30,9 @@ async function main(): Promise<void> {
     projectId
   });
   const pool = new Pool({ connectionString: databaseUrl, max: 10 });
+  pool.on('error', (error) => {
+    console.error('[DATABASE] Idle connection error.', error);
+  });
   await pool.query('SELECT 1');
 
   const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '')
@@ -168,21 +171,15 @@ async function main(): Promise<void> {
   void worker.catch((error: unknown) => {
     workerHealth.failure('aviator-rounds', error);
     console.error('[AVIATOR] Worker stopped unexpectedly.', error);
-    process.exitCode = 1;
-    server.close();
   });
   void footballFeedWorker.catch((error: unknown) => {
     workerHealth.failure('sports-feed', error);
     workerHealth.failure('sports-results', error);
     console.error('[FOOTBALL FEED] Worker stopped unexpectedly.', error);
-    process.exitCode = 1;
-    server.close();
   });
   void virtualFootballWorker.catch((error: unknown) => {
     workerHealth.failure('virtual-football', error);
     console.error('[VFS] Worker stopped unexpectedly.', error);
-    process.exitCode = 1;
-    server.close();
   });
   void solanaWithdrawalWorker.catch((error: unknown) => {
     workerHealth.failure('withdrawal-dispatch', error);
@@ -190,8 +187,6 @@ async function main(): Promise<void> {
       '[WITHDRAWAL] Solana dispatcher stopped unexpectedly.',
       error instanceof Error ? error.name : 'UnknownError'
     );
-    process.exitCode = 1;
-    server.close();
   });
 
   const close = (): void => {

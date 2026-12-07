@@ -21,12 +21,22 @@ services:
         value: gen-lang-client-0423539302.firebaseapp.com
       - key: FIREBASE_APP_ID
         value: "1:230943506015:web:fdb6028dba099bebb7e5ea"
+      - key: FIREBASE_STORAGE_BUCKET
+        value: gen-lang-client-0423539302.firebasestorage.app
+      - key: FIREBASE_MESSAGING_SENDER_ID
+        value: "230943506015"
       - key: DATABASE_URL
         sync: false
       - key: KYC_ENCRYPTION_KEY
         sync: false
       - key: ODDS_API_KEY
         sync: false
+      - key: SPORTMONKS_API_TOKEN
+        sync: false
+      - key: ODDS_API_BASE_URL
+        value: https://api.the-odds-api.com/v4
+      - key: ODDS_QUEUE_POLL_INTERVAL_MS
+        value: "300000"
       - key: ALLOWED_ORIGINS
         sync: false
       - key: SOLANA_RPC_URL
@@ -44,6 +54,6 @@ services:
       - key: SOLANA_USDT_MINT
         value: Es9vMFrzaCERmJfrF4H2FYD4KConKY11MccE8BenwNYB
       - key: AVIATOR_GROWTH_RATE
-        value: "0.06"
+        value: "0.08"
       - key: AVIATOR_BETTING_WINDOW_MS
         value: "10000"

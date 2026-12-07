@@ -179,6 +179,11 @@ function AdminApp() {
   const [dashboardMessage, setDashboardMessage] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
+  const [phoneCodeSent, setPhoneCodeSent] = useState(false);
+  const [phoneConfirmation, setPhoneConfirmation] = useState(null);
+  const [phoneVerifier, setPhoneVerifier] = useState(null);
   const [authAction, setAuthAction] = useState('');
   const [withdrawals, setWithdrawals] = useState([]);
   const [withdrawalActivity, setWithdrawalActivity] = useState([]);
@@ -236,6 +241,8 @@ function AdminApp() {
           signInWithEmailAndPassword: authModule.signInWithEmailAndPassword,
           signInWithPopup: authModule.signInWithPopup,
           GoogleAuthProvider: authModule.GoogleAuthProvider,
+          RecaptchaVerifier: authModule.RecaptchaVerifier,
+          linkWithPhoneNumber: authModule.linkWithPhoneNumber,
           sendPasswordResetEmail: authModule.sendPasswordResetEmail,
           signOut: authModule.signOut
         });
@@ -282,6 +289,13 @@ function AdminApp() {
       setOperationsHealthError('');
       setRealtimeState('Waiting for administrator session');
       setDashboardMessage(null);
+      return () => { active = false; };
+    }
+
+    if (user.emailVerified && !user.phoneNumber) {
+      setAdminVerified(false);
+      setAuthBusy(false);
+      setAuthMessage(null);
       return () => { active = false; };
     }
 
@@ -543,6 +557,72 @@ function AdminApp() {
     }
   };
 
+  const handleSendPhoneCode = async () => {
+    if (!firebaseClient || !user || !user.emailVerified || user.phoneNumber) return;
+    if (!/^\+[1-9]\d{7,14}$/.test(phoneNumber.trim())) {
+      setAuthMessage({ kind: 'error', text: 'Enter a valid phone number in international format, including its country code.' });
+      return;
+    }
+    setAuthAction('phone');
+    let verifier = null;
+    try {
+      phoneVerifier?.clear();
+      setPhoneConfirmation(null);
+      setPhoneCode('');
+      setPhoneCodeSent(false);
+      verifier = new firebaseClient.RecaptchaVerifier(
+        firebaseClient.auth,
+        'admin-phone-recaptcha',
+        { size: 'invisible' }
+      );
+      setPhoneVerifier(verifier);
+      const confirmation = await firebaseClient.linkWithPhoneNumber(
+        user,
+        phoneNumber.trim(),
+        verifier
+      );
+      setPhoneConfirmation(confirmation);
+      setPhoneCodeSent(true);
+      setAuthMessage({ kind: 'success', text: 'SMS code sent. Enter it below to verify your mobile number.' });
+    } catch (error) {
+      verifier?.clear();
+      setPhoneVerifier(null);
+      setPhoneConfirmation(null);
+      setPhoneCodeSent(false);
+      setAuthError(error);
+    } finally {
+      setAuthAction('');
+    }
+  };
+
+  const handleVerifyPhoneCode = async () => {
+    if (!phoneConfirmation || authAction) return;
+    if (!/^\d{6}$/.test(phoneCode.trim())) {
+      setAuthMessage({ kind: 'error', text: 'Enter the six-digit code from the SMS.' });
+      return;
+    }
+    setAuthAction('phone');
+    try {
+      const credential = await phoneConfirmation.confirm(phoneCode.trim());
+      await credential.user.reload();
+      if (!credential.user.phoneNumber) {
+        throw new Error('Firebase did not return a verified phone number for this account.');
+      }
+      await credential.user.getIdToken(true);
+      setUser(credential.user);
+      setPhoneConfirmation(null);
+      setPhoneCode('');
+      setPhoneCodeSent(false);
+      phoneVerifier?.clear();
+      setPhoneVerifier(null);
+      setAuthMessage({ kind: 'success', text: 'Phone verified. Checking administrator access…' });
+    } catch (error) {
+      setAuthError(error);
+    } finally {
+      setAuthAction('');
+    }
+  };
+
   const handlePasswordReset = async () => {
     if (!firebaseClient || !email.trim()) {
       setAuthMessage({ kind: 'error', text: 'Enter your email address first.' });
@@ -564,6 +644,12 @@ function AdminApp() {
     try {
       await firebaseClient.signOut(firebaseClient.auth);
       setAuthMessage(null);
+      phoneVerifier?.clear();
+      setPhoneVerifier(null);
+      setPhoneConfirmation(null);
+      setPhoneCodeSent(false);
+      setPhoneNumber('');
+      setPhoneCode('');
     } catch (error) {
       setDashboardMessage({ kind: 'error', text: `Sign out failed: ${error.message}` });
     }
@@ -749,7 +835,8 @@ function AdminApp() {
 
   if (!user || !adminVerified) {
     const verifying = firebaseState === 'loading' || authBusy;
-    const accessDenied = Boolean(user && !authBusy && !adminVerified);
+    const phoneVerificationRequired = Boolean(user?.emailVerified && !user.phoneNumber);
+    const accessDenied = Boolean(user && !authBusy && !adminVerified && !phoneVerificationRequired);
     return (
       <div className="grid min-h-screen place-items-center bg-[radial-gradient(ellipse_at_15%_0%,rgba(0,188,212,.12),transparent_38rem)] px-4 py-10">
         <main className="w-full max-w-md">
@@ -761,20 +848,77 @@ function AdminApp() {
           </a>
           <section className="rounded-2xl border border-slate-700 bg-slate-900/95 p-6 shadow-2xl shadow-black/30 sm:p-8">
             <p className="text-[10px] font-extrabold uppercase tracking-[.2em] text-cyan-300">
-              {accessDenied ? 'Access restricted' : 'Protected workspace'}
+              {phoneVerificationRequired ? 'SMS verification required' : accessDenied ? 'Access restricted' : 'Protected workspace'}
             </p>
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-white">
-              {verifying ? 'Checking admin access' : accessDenied ? 'Administrator access required' : 'Sign in to review'}
+              {phoneVerificationRequired ? 'Verify your phone' : verifying ? 'Checking admin access' : accessDenied ? 'Administrator access required' : 'Sign in to review'}
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-400">
-              {verifying
+              {phoneVerificationRequired
+                ? 'Google confirmed your email. Verify a mobile number by SMS before opening the withdrawal and identity-review console.'
+                : verifying
                 ? 'Verifying your Firebase identity and administrator permissions.'
                 : accessDenied
                   ? 'This account does not have the required administrator claim. Sign out and use an authorized admin account.'
                   : 'Use a Firebase account with the verified admin: true claim.'}
             </p>
 
-            {verifying ? (
+            {phoneVerificationRequired ? (
+              <div className="mt-6 space-y-4">
+                {authMessage && <MessageBanner message={authMessage} onDismiss={() => setAuthMessage(null)} />}
+                <label className="block text-xs font-semibold text-slate-300" htmlFor="admin-phone-number">
+                  Mobile number (international format)
+                  <input
+                    id="admin-phone-number"
+                    type="tel"
+                    autoComplete="tel"
+                    inputMode="tel"
+                    placeholder="+972501234567"
+                    value={phoneNumber}
+                    onChange={(event) => setPhoneNumber(event.target.value)}
+                    className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none transition focus:border-cyan-400"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleSendPhoneCode}
+                  disabled={!firebaseClient || Boolean(authAction)}
+                  className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-4 text-sm font-bold text-slate-100 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {authAction === 'phone' && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                  {phoneCodeSent ? 'Resend SMS code' : 'Send SMS code'}
+                </button>
+                {phoneCodeSent && (
+                  <>
+                    <label className="block text-xs font-semibold text-slate-300" htmlFor="admin-phone-code">
+                      SMS verification code
+                      <input
+                        id="admin-phone-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={phoneCode}
+                        onChange={(event) => setPhoneCode(event.target.value)}
+                        className="mt-2 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none transition focus:border-cyan-400"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleVerifyPhoneCode}
+                      disabled={!phoneConfirmation || Boolean(authAction)}
+                      className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-cyan-400 px-4 text-sm font-extrabold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Verify SMS code
+                    </button>
+                  </>
+                )}
+                <div id="admin-phone-recaptcha" />
+                <button type="button" onClick={handleSignOut} className="w-full rounded-lg px-4 py-2 text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-white">
+                  Sign out and use another account
+                </button>
+              </div>
+            ) : verifying ? (
               <div className="mt-7 flex items-center gap-3 rounded-lg border border-slate-700 bg-slate-950/60 p-4 text-sm text-slate-300">
                 <LoaderCircle className="h-5 w-5 animate-spin text-cyan-300" /> Securing session…
               </div>

@@ -9,7 +9,45 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
-export function BetSlip({
+export interface PickItem {
+  id: string;
+  match: string;
+  selection: string;
+  selectionName?: string;
+  price: number | string;
+  league?: string;
+}
+
+export interface ActiveBet {
+  id: string;
+  timestamp: string;
+  picks: PickItem[];
+  stake: string;
+  odds: string;
+  potentialPayout: string;
+  status: string;
+}
+
+export interface BetSlipProps {
+  picks?: PickItem[];
+  onRemovePick?: (id: string) => void;
+  onClearPicks?: () => void;
+  balance?: number;
+  onDeductStake?: (
+    stake: number,
+    details: {
+      slipId: string;
+      picks: PickItem[];
+      totalOdds: number;
+      potentialPayout: number;
+    }
+  ) => Promise<void> | void;
+  onApplyAccaToFlight?: (totalOdds: number) => void;
+  onBetPlaced?: (bet: ActiveBet) => void;
+  onRefreshLedger?: () => Promise<void> | void;
+}
+
+export const BetSlip: React.FC<BetSlipProps> = ({
   picks = [],
   onRemovePick,
   onClearPicks,
@@ -18,21 +56,25 @@ export function BetSlip({
   onApplyAccaToFlight,
   onBetPlaced,
   onRefreshLedger,
-}) {
-  const [stakeInput, setStakeInput] = useState('25.00');
-  const [isExpanded, setIsExpanded] = useState(true);
-  const [activeBets, setActiveBets] = useState([]);
-  const [statusMsg, setStatusMsg] = useState('');
-  const [isPlacing, setIsPlacing] = useState(false);
+}) => {
+  const [stakeInput, setStakeInput] = useState<string>('25.00');
+  const [isExpanded, setIsExpanded] = useState<boolean>(true);
+  const [activeBets, setActiveBets] = useState<ActiveBet[]>([]);
+  const [statusMsg, setStatusMsg] = useState<string>('');
+  const [isPlacing, setIsPlacing] = useState<boolean>(false);
 
   const numericStake = Number(stakeInput);
-  const validStake = Number.isFinite(numericStake) && numericStake > 0 ? numericStake : 0;
+  const validStake =
+    Number.isFinite(numericStake) && numericStake > 0 ? numericStake : 0;
 
   const totalOdds =
     picks.length > 0
       ? Number(
           picks
-            .reduce((acc, curr) => acc * (Number(curr.price) || 1), 1)
+            .reduce((acc, curr) => {
+              const priceNum = Number(curr.price);
+              return acc * (Number.isFinite(priceNum) && priceNum > 0 ? priceNum : 1);
+            }, 1)
             .toFixed(2)
         )
       : 1.0;
@@ -61,7 +103,7 @@ export function BetSlip({
       .substring(2, 6)
       .toUpperCase()}`;
 
-    const newBet = {
+    const newBet: ActiveBet = {
       id: slipId,
       timestamp: new Date().toLocaleTimeString(),
       picks: [...picks],
@@ -90,8 +132,9 @@ export function BetSlip({
       if (typeof onClearPicks === 'function') {
         onClearPicks();
       }
-    } catch (err) {
-      setStatusMsg(`ERROR: ${err?.message || 'Unable to commit wager stake.'}`);
+    } catch (err: unknown) {
+      const error = err as Error;
+      setStatusMsg(`ERROR: ${error?.message || 'Unable to commit wager stake.'}`);
     } finally {
       setIsPlacing(false);
     }
@@ -205,7 +248,9 @@ export function BetSlip({
 
               <div>
                 <div className="flex justify-between items-center mb-1">
-                  <label className="text-[11px] text-slate-400 font-bold">WAGER STAKE (USD)</label>
+                  <label htmlFor="wager-stake-input" className="text-[11px] text-slate-400 font-bold">
+                    WAGER STAKE (USD)
+                  </label>
                   <div className="flex gap-1">
                     {[10, 25, 50, 100].map((amt) => (
                       <button
@@ -226,6 +271,7 @@ export function BetSlip({
                 <div className="relative">
                   <span className="absolute left-2.5 top-2 text-slate-500">$</span>
                   <input
+                    id="wager-stake-input"
                     type="number"
                     min="0.01"
                     step="1"
@@ -317,4 +363,6 @@ export function BetSlip({
       )}
     </div>
   );
-}
+};
+
+export default BetSlip;
