@@ -46,7 +46,8 @@ async function main(): Promise<void> {
       '017_normalized_sports_feed',
       '018_sports_accumulators',
       '019_casino_game_rounds',
-      '020_international_vfs'
+      '020_international_vfs',
+      '021_vfs_state_query_indexes'
     ]) {
       const applied = await client.query(
         'SELECT 1 FROM schema_migrations WHERE version = $1',

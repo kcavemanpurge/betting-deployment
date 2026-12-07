@@ -557,12 +557,17 @@ export function createApiRouter(
         }>;
       }>(
         `WITH recent_settled AS (
-           SELECT round_id,
-                  ROW_NUMBER() OVER (
-                    PARTITION BY league_code ORDER BY settled_at DESC, round_id
-                  ) AS result_rank
-           FROM vfs_rounds
-           WHERE status = 'SETTLED' AND settled_at >= NOW() - INTERVAL '1 day'
+           SELECT recent.round_id
+           FROM football_leagues_2627 league
+           CROSS JOIN LATERAL (
+             SELECT round_id
+             FROM vfs_rounds
+             WHERE league_code = league.league_code
+               AND status = 'SETTLED'
+               AND settled_at >= NOW() - INTERVAL '1 day'
+             ORDER BY settled_at DESC, round_id
+             LIMIT 20
+           ) recent
          )
          SELECT r.round_id, r.matchday_id, r.matchday_number,
                 r.league_code, l.league_name, r.home_team, r.away_team,
@@ -587,7 +592,7 @@ export function createApiRouter(
          ) vm ON TRUE
          LEFT JOIN recent_settled recent ON recent.round_id = r.round_id
          WHERE r.status IN ('BETTING', 'RUNNING')
-            OR (r.status = 'SETTLED' AND recent.result_rank <= 100)
+            OR (r.status = 'SETTLED' AND recent.round_id IS NOT NULL)
          ORDER BY CASE WHEN r.status IN ('BETTING', 'RUNNING') THEN 0 ELSE 1 END,
                   r.league_code, r.matchday_number, r.betting_closes_at, r.home_team
          LIMIT 700`
