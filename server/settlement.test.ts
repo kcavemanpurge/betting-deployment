@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
 import test from 'node:test';
 import { Pool } from 'pg';
 import {
   DomainError,
   cashoutFootballWager,
   calculatePayout,
+  evaluateCasinoGame,
   formatUnits,
+  hashRequest,
   INITIAL_PROMO_UNITS,
   multiplierForElapsedMs,
   parseUnits,
   placeAviatorWager,
+  placeCasinoGameWager,
   placeFootballAccumulator,
   settleFootballFixture,
   validateIdempotencyKey
@@ -52,6 +56,45 @@ test('crash multiplier is deterministic, at least 1x, and capped', () => {
   seed.writeUInt32BE(9999, 0);
   assert.equal(deriveCrashMultiplierX10000(seed, 500_000n), 500_000n);
   assert.equal(deriveCrashMultiplierX10000(Buffer.alloc(32), 500_000n), 10_000n);
+});
+
+test('casino game outcomes use fixed server-selected rules and multipliers', () => {
+  const spinRandomness = Buffer.alloc(32);
+  assert.deepEqual(
+    evaluateCasinoGame('SPIN_MATCH', 'RED', spinRandomness),
+    {
+      outcomeKey: 'RED',
+      won: true,
+      payoutMultiplierX10000: 19_000n,
+      details: { sector: 1, color: 'RED' }
+    }
+  );
+
+  const doubleSpinRandomness = Buffer.alloc(32);
+  assert.deepEqual(
+    evaluateCasinoGame('DOUBLE_SPIN', 'MATCH', doubleSpinRandomness),
+    {
+      outcomeKey: 'SUN:SUN',
+      won: true,
+      payoutMultiplierX10000: 38_000n,
+      details: { first: 'SUN', second: 'SUN', matched: true }
+    }
+  );
+
+  const jetRandomness = Buffer.alloc(32);
+  jetRandomness.writeUInt32BE(9999, 0);
+  const jetResult = evaluateCasinoGame('JET', 'TARGET', jetRandomness, 10_000_000n);
+  assert.equal(jetResult.won, true);
+  assert.equal(jetResult.payoutMultiplierX10000, 10_000_000n);
+  assert.equal(jetResult.details.crashMultiplier, '1000.0000');
+});
+
+test('casino games reject invalid selections and Jet targets outside its published range', () => {
+  const randomness = Buffer.alloc(32);
+  assert.throws(() => evaluateCasinoGame('SPIN_MATCH', 'GREEN', randomness));
+  assert.throws(() => evaluateCasinoGame('DOUBLE_SPIN', 'SUN', randomness));
+  assert.throws(() => evaluateCasinoGame('JET', 'TARGET', randomness, 10_000n));
+  assert.throws(() => evaluateCasinoGame('JET', 'TARGET', randomness, 10_000_001n));
 });
 
 function createAviatorWagerPool(roundStatus: 'BETTING' | 'RUNNING' | 'CRASHED') {
@@ -892,4 +935,106 @@ test('withdrawal requests are rejected until the latest KYC submission is approv
   assert.ok(!statements.some((sql) => sql.includes('SELECT withdrawable_balance')));
   assert.ok(!statements.some((sql) => sql.includes('INSERT INTO withdrawal_requests')));
   assert.ok(statements.includes('ROLLBACK'));
+});
+
+test('casino wager settlement is idempotent and records the balance effects in the ledger', async () => {
+  const roundId = 'c5b10a40-b658-412a-99ae-95c3da756651';
+  const wagerId = 'a1b10a40-b658-412a-99ae-95c3da756651';
+  const serverSeed = Buffer.alloc(32, 9).toString('hex');
+  const seedHash = createHash('sha256').update(serverSeed).digest('hex');
+  const userId = 'user-casino';
+  const stake = '10.00';
+  let idempotencyKey = '';
+  for (let index = 0; index < 100; index += 1) {
+    const candidate = `casino-win-${String(index).padStart(3, '0')}`;
+    const requestHash = hashRequest({
+      gameCode: 'SPIN_MATCH',
+      roundId,
+      selectionKey: 'RED',
+      stake,
+      targetMultiplier: null
+    });
+    const randomness = createHmac('sha256', Buffer.from(serverSeed, 'hex'))
+      .update(`${roundId}:${candidate}:${requestHash}`)
+      .digest();
+    if (evaluateCasinoGame('SPIN_MATCH', 'RED', randomness).won) {
+      idempotencyKey = candidate;
+      break;
+    }
+  }
+  assert.ok(idempotencyKey);
+
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  let savedWager: Record<string, unknown> | null = null;
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('FROM casino_game_wagers')) {
+        return { rows: savedWager ? [savedWager] : [], rowCount: savedWager ? 1 : 0 };
+      }
+      if (sql.includes('FROM casino_game_rounds')) {
+        return {
+          rows: [{
+            round_id: roundId,
+            game_code: 'SPIN_MATCH',
+            server_seed: serverSeed,
+            seed_hash: seedHash
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('FROM users WHERE firebase_uid = $1 FOR UPDATE')) {
+        return {
+          rows: [{
+            firebase_uid: userId,
+            email: 'casino@example.test',
+            promo_balance: '50000',
+            withdrawable_balance: '500000'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('INSERT INTO casino_game_wagers')) {
+        savedWager = {
+          wager_id: wagerId,
+          round_id: values?.[0],
+          game_code: values?.[2],
+          selection_key: values?.[3],
+          stake_units: values?.[4],
+          payout_multiplier_x10000: values?.[7],
+          payout_units: values?.[8],
+          status: values?.[9],
+          outcome_json: JSON.parse(String(values?.[10])),
+          server_seed_hash: values?.[11],
+          server_seed_reveal: values?.[12],
+          randomness_hash: values?.[13],
+          request_hash: values?.[15]
+        };
+        return { rows: [savedWager], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+  const input = {
+    userId,
+    gameCode: 'SPIN_MATCH' as const,
+    roundId,
+    selectionKey: 'RED',
+    stake,
+    idempotencyKey
+  };
+  const first = await placeCasinoGameWager(pool, input);
+  const retry = await placeCasinoGameWager(pool, input);
+
+  assert.equal(first.status, 'WON');
+  assert.equal(first.payout, '19.0000');
+  assert.equal(retry.wagerId, first.wagerId);
+  assert.equal(statements.filter(({ sql }) => sql.includes('INSERT INTO casino_game_wagers')).length, 1);
+  assert.equal(statements.filter(({ sql }) => sql.includes('UPDATE users')).length, 2);
+  const stakeLedger = statements.find(({ sql }) => sql.includes("'CASINO_STAKE'"));
+  const winLedger = statements.find(({ sql }) => sql.includes("'CASINO_WIN'"));
+  assert.deepEqual(stakeLedger?.values?.slice(2, 4), ['-50000', '-50000']);
+  assert.deepEqual(winLedger?.values?.slice(3, 5), ['50000', '140000']);
 });

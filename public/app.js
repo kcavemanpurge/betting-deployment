@@ -8,10 +8,13 @@ const apiBaseUrl = String(config.apiBaseUrl ?? '').replace(/\/+$/, '') || window
 const firebaseConfig = config.firebase ?? {};
 const FAVORITES_STORAGE_KEY = 'sovereign-bet-favourite-events';
 const ON_DEMAND_MATCH_DURATION_SECONDS = 10 * 60;
+const EVENT_PAGE_SIZE = 10;
+const INTERNATIONAL_VFS_CODES = ['UCL', 'UEL', 'CWC', 'UNL', 'AFCON'];
 const byId = (id) => document.getElementById(id);
 let auth = null;
 let authToken = null;
 let currentRound = null;
+let flightVisualState = { currentProgress: 0, startProgress: 0, targetProgress: 0, startedAt: 0, duration: 250 };
 let activeAviatorWagers = [];
 const aviatorPanelWagerIds = [null, null];
 const aviatorPanelModes = ['manual', 'manual'];
@@ -23,6 +26,9 @@ let availableBalance = 0;
 let withdrawableBalance = 0;
 const wagerHistory = { AVIATOR: [], FOOTBALL: [], VFS: [] };
 const wagerHistoryLoaded = { AVIATOR: false, FOOTBALL: false, VFS: false };
+const casinoRounds = new Map();
+const eventPages = { markets: 0, sports: 0, live: 0 };
+const eventFilterSignatures = {};
 let ledgerEntries = [];
 let ledgerPage = 0;
 const ledgerPageSize = 10;
@@ -57,6 +63,7 @@ let virtualFootballRequesting = false;
 let virtualFootballPolling = false;
 let activeVfsRound = null;
 let activeVfsLeagueCode = 'ALL';
+let vfsInternationalMode = false;
 let activeVfsMatchdayId = 'ALL';
 let selectedLiveRoundId = null;
 let onDemandMatches = [];
@@ -72,6 +79,8 @@ let expandedVfsRoundId = null;
 let vfsDisplayMode = 'matches';
 let vfsMarketCategory = 'MATCH_RESULT';
 let vfsLeagueOptionSignature = null;
+let vfsInternationalSwitcherSignature = null;
+let casinoRoundRequesting = false;
 let vfsMatchdayOptionSignature = null;
 let serverClockOffset = 0;
 
@@ -114,6 +123,9 @@ const elements = {
   marketEvents: byId('market-events'),
   sportsEvents: byId('sports-events'),
   liveEvents: byId('live-events-list'),
+  marketsPagination: byId('markets-pagination'),
+  sportsPagination: byId('sports-pagination'),
+  livePagination: byId('live-pagination'),
   marketsCount: byId('markets-count'),
   sportsCount: byId('sports-count'),
   liveCount: byId('live-count'),
@@ -191,8 +203,10 @@ const elements = {
   vfsEmpty: byId('vfs-empty'),
   vfsHistoryView: byId('vfs-history-view'),
   vfsTitle: byId('vfs-title'),
+  vfsEyebrow: byId('vfs-eyebrow'),
   vfsCount: byId('vfs-count'),
   vfsLeagueSelect: byId('vfs-league-select'),
+  vfsInternationalSwitcher: byId('vfs-international-switcher'),
   vfsSeasonTag: byId('vfs-season-tag'),
   vfsMatchdaySelect: byId('vfs-matchday-select'),
   vfsMatchdayClock: byId('vfs-matchday-clock'),
@@ -503,7 +517,24 @@ function renderFlight(round) {
   const progress = status === 'RUNNING' || status === 'CRASHED'
     ? Math.min(1, Math.log(Math.max(1, multiplier)) / Math.log(100))
     : 0;
-  paintFlightPath(progress, status === 'RUNNING' || status === 'CRASHED');
+  if (status === 'RUNNING') {
+    flightVisualState = {
+      currentProgress: flightVisualState.currentProgress,
+      startProgress: flightVisualState.currentProgress,
+      targetProgress: progress,
+      startedAt: performance.now(),
+      duration: 250
+    };
+  } else {
+    flightVisualState = {
+      currentProgress: progress,
+      startProgress: progress,
+      targetProgress: progress,
+      startedAt: performance.now(),
+      duration: 0
+    };
+    paintFlightPath(progress, status === 'CRASHED');
+  }
 
   if (status === 'CRASHED') {
     elements.flightMessage.textContent = `Flight ended at ${formatMultiplier(round.crashMultiplier)}.`;
@@ -532,6 +563,19 @@ function paintFlightPath(progress, visible) {
     'transform',
     visible ? `translate(${x - 24} ${y}) rotate(-15)` : 'translate(-100 -100)'
   );
+}
+
+function renderFlightAnimation(timestamp) {
+  if (currentRound?.status !== 'RUNNING') return;
+  const elapsed = Math.max(0, timestamp - flightVisualState.startedAt);
+  const amount = flightVisualState.duration
+    ? Math.min(1, elapsed / flightVisualState.duration)
+    : 1;
+  const progress = flightVisualState.startProgress +
+    (flightVisualState.targetProgress - flightVisualState.startProgress) * amount;
+  flightVisualState.currentProgress = progress;
+  paintFlightPath(progress, true);
+  elements.currentMultiplier.textContent = `${Math.pow(100, progress).toFixed(2)}x`;
 }
 
 function renderCrashHistory(crashes) {
@@ -983,6 +1027,7 @@ function renderEventViews() {
       name: 'markets',
       target: elements.marketEvents,
       count: elements.marketsCount,
+      pagination: elements.marketsPagination,
       empty: elements.marketsEmpty,
       sport: elements.marketsSport,
       league: elements.marketsLeague,
@@ -993,6 +1038,7 @@ function renderEventViews() {
       name: 'sports',
       target: elements.sportsEvents,
       count: elements.sportsCount,
+      pagination: elements.sportsPagination,
       empty: elements.sportsEmpty,
       sport: elements.sportsSport,
       league: elements.sportsLeague,
@@ -1003,6 +1049,7 @@ function renderEventViews() {
       name: 'live',
       target: elements.liveEvents,
       count: elements.liveCount,
+      pagination: elements.livePagination,
       empty: elements.liveEmpty,
       sport: elements.liveSport,
       league: elements.liveLeague,
@@ -1039,13 +1086,24 @@ function renderEventViews() {
       (!view.sport.value || event.sport === view.sport.value) &&
       (!view.league.value || event.league === view.league.value)
     );
+    const filterSignature = `${view.sport.value}|${view.league.value}|${
+      view.name === 'markets' ? selectedMarketFilter : ''
+    }`;
+    if (eventFilterSignatures[view.name] !== filterSignature) {
+      eventPages[view.name] = 0;
+      eventFilterSignatures[view.name] = filterSignature;
+    }
+    const pageCount = Math.ceil(visibleEvents.length / EVENT_PAGE_SIZE);
+    eventPages[view.name] = Math.min(eventPages[view.name], Math.max(0, pageCount - 1));
+    const pageStart = eventPages[view.name] * EVENT_PAGE_SIZE;
     view.count.textContent = `${visibleEvents.length} ${view.name === 'live' ? 'ACTIVE' : 'EVENTS'}`;
     view.empty.textContent = view.emptyText;
     view.empty.hidden = visibleEvents.length > 0;
     view.target.replaceChildren();
-    for (const event of visibleEvents) {
+    for (const event of visibleEvents.slice(pageStart, pageStart + EVENT_PAGE_SIZE)) {
       renderEventCard(event, view.target, view.name === 'markets' ? selectedMarketFilter : 'ALL');
     }
+    renderEventPagination(view.pagination, view.name, pageCount);
   }
   renderSportCategoryNav();
   const favoriteEvents = marketEvents.filter((event) => favoriteFixtureIds.has(event.fixture_id));
@@ -1068,6 +1126,29 @@ function renderEventViews() {
     else if (selectedSlipType === 'football') selectSlipType('none');
   }
   updateActionState();
+}
+
+function renderEventPagination(target, viewName, pageCount) {
+  target.replaceChildren();
+  target.hidden = pageCount <= 1;
+  if (pageCount <= 1) return;
+  const previous = node('button', 'event-page-button', 'Previous');
+  previous.type = 'button';
+  previous.disabled = eventPages[viewName] === 0;
+  previous.addEventListener('click', () => {
+    eventPages[viewName] = Math.max(0, eventPages[viewName] - 1);
+    renderEventViews();
+  });
+  const status = node('span', 'event-page-status',
+    `Page ${eventPages[viewName] + 1} of ${pageCount}`);
+  const next = node('button', 'event-page-button', 'Next');
+  next.type = 'button';
+  next.disabled = eventPages[viewName] >= pageCount - 1;
+  next.addEventListener('click', () => {
+    eventPages[viewName] = Math.min(pageCount - 1, eventPages[viewName] + 1);
+    renderEventViews();
+  });
+  target.append(previous, status, next);
 }
 
 function renderLeagueCatalog(leagues) {
@@ -1219,14 +1300,21 @@ function vfsLeagueLabel(code, fallback = code) {
     LALIGA: 'La Liga',
     SERIEA: 'Serie A',
     LIGUE1: 'Ligue 1',
-    BUNDESLIGA: 'Bundesliga'
+    BUNDESLIGA: 'Bundesliga',
+    UCL: 'UEFA Champions League',
+    UEL: 'UEFA Europa League',
+    CWC: 'FIFA Club World Cup',
+    UNL: 'UEFA Nations League',
+    AFCON: 'Africa Cup of Nations'
   };
   const flags = {
     EPL: '🇬🇧',
     LALIGA: '🇪🇸',
     SERIEA: '🇮🇹',
     LIGUE1: '🇫🇷',
-    BUNDESLIGA: '🇩🇪'
+    BUNDESLIGA: '🇩🇪',
+    CWC: '🌍',
+    AFCON: '🌍'
   };
   return `${flags[code] ? `${flags[code]} ` : ''}${labels[code] ?? fallback ?? code}`;
 }
@@ -1255,6 +1343,41 @@ function populateVfsLeagueSelect(leagues) {
   }
   elements.vfsLeagueSelect.value = activeVfsLeagueCode;
   elements.vfsLeagueSelect.disabled = leagues.length === 0;
+}
+
+function renderVfsInternationalSwitcher(leagues) {
+  const internationalLeagues = leagues.filter((league) =>
+    INTERNATIONAL_VFS_CODES.includes(String(league.league_code ?? ''))
+  );
+  const signature = `${vfsInternationalMode}:${activeVfsLeagueCode}:${
+    internationalLeagues.map((league) =>
+      `${league.league_code}:${league.league_name}`
+    ).join('|')
+  }`;
+  if (signature === vfsInternationalSwitcherSignature) return;
+  vfsInternationalSwitcherSignature = signature;
+  elements.vfsInternationalSwitcher.replaceChildren();
+  elements.vfsInternationalSwitcher.hidden =
+    !vfsInternationalMode || internationalLeagues.length === 0;
+  const icons = { UCL: '🏆', UEL: '🏆', CWC: '🌍', UNL: '🌐', AFCON: '🌍' };
+  for (const league of internationalLeagues) {
+    const code = String(league.league_code);
+    const button = node('button', 'vfs-competition-button');
+    button.type = 'button';
+    button.classList.toggle('active', activeVfsLeagueCode === code);
+    button.setAttribute('aria-pressed', String(activeVfsLeagueCode === code));
+    button.setAttribute('aria-label', vfsLeagueLabel(code, league.league_name));
+    button.append(
+      node('span', 'vfs-competition-icon', icons[code] ?? '🏆'),
+      node('span', 'vfs-competition-name', league.league_name ?? code)
+    );
+    button.addEventListener('click', () => {
+      activeVfsLeagueCode = code;
+      activeVfsMatchdayId = 'ALL';
+      renderVirtualFootballState(virtualFootballState);
+    });
+    elements.vfsInternationalSwitcher.append(button);
+  }
 }
 
 function renderVfsFormDots(teamName, leagueCode) {
@@ -1572,12 +1695,22 @@ function renderVirtualFootballState(payload) {
   virtualFootballState = { leagues, matches: [], rounds };
   if (Number.isFinite(payload.server_epoch_ms)) serverClockOffset = payload.server_epoch_ms - Date.now();
 
+  if (vfsInternationalMode && activeVfsLeagueCode === 'ALL') {
+    activeVfsLeagueCode = INTERNATIONAL_VFS_CODES.find((code) =>
+      leagues.some((league) => String(league.league_code ?? '') === code)
+    ) ?? 'ALL';
+  }
   if (activeVfsLeagueCode !== 'ALL' &&
       !leagues.some((league) => String(league.league_code ?? '') === activeVfsLeagueCode)) {
-    activeVfsLeagueCode = 'ALL';
+    activeVfsLeagueCode = vfsInternationalMode
+      ? INTERNATIONAL_VFS_CODES.find((code) =>
+        leagues.some((league) => String(league.league_code ?? '') === code)
+      ) ?? 'ALL'
+      : 'ALL';
     expandedVfsRoundId = null;
   }
   populateVfsLeagueSelect(leagues);
+  renderVfsInternationalSwitcher(leagues);
   const selectedLeague = activeVfsLeagueCode === 'ALL' ? null : leagues.find((league) =>
     String(league.league_code ?? '') === activeVfsLeagueCode
   ) ?? null;
@@ -1586,7 +1719,10 @@ function renderVirtualFootballState(payload) {
     : 'All Leagues';
   elements.vfsSeasonTag.textContent = selectedLeague?.season
     ? String(selectedLeague.season).replace(/^2026\/2027$/, '2026/27')
-    : 'ALL LEAGUES';
+    : vfsInternationalMode ? 'INTERNATIONAL VFL' : 'ALL LEAGUES';
+  elements.vfsEyebrow.textContent = vfsInternationalMode
+    ? 'INTERNATIONAL VIRTUAL FOOTBALL · FIVE COMPETITIONS'
+    : 'VIRTUAL FOOTBALL · SCHEDULED LEAGUES';
   const leagueRounds = rounds.filter((round) =>
     activeVfsLeagueCode === 'ALL' || String(round.league_code ?? '') === activeVfsLeagueCode
   );
@@ -1612,12 +1748,15 @@ function renderVirtualFootballState(payload) {
     : vfsDisplayMode === 'matches' ? bettingRounds
       : vfsDisplayMode === 'results' ? selectedMatchdayRounds.slice(0, 50)
         : [];
-  elements.vfsTitle.textContent = vfsDisplayMode === 'live'
+  const vfsModeTitle = vfsDisplayMode === 'live'
     ? 'Live matches'
     : vfsDisplayMode === 'visualizer' ? 'On-demand match visualizer'
       : vfsDisplayMode === 'results' ? 'Recent results'
       : vfsDisplayMode === 'tables' ? 'League table'
         : vfsDisplayMode === 'history' ? 'My tickets' : 'Upcoming fixtures';
+  elements.vfsTitle.textContent = vfsInternationalMode
+    ? `${selectedLeague ? vfsLeagueLabel(selectedLeague.league_code, selectedLeague.league_name) : 'International VFL'} · ${vfsModeTitle}`
+    : vfsModeTitle;
   activeVfsRound = vfsDisplayMode === 'visualizer' && selectedLiveRoundId
     ? liveRounds.find((round) => round.round_id === selectedLiveRoundId) ?? null
     : null;
@@ -1636,7 +1775,9 @@ function renderVirtualFootballState(payload) {
   }
   showMessage(elements.vfsMessage, authToken
     ? 'Select match odds to build your VFS ticket.'
-    : 'Browse scheduled fixtures and odds. Sign in to place a wager.');
+    : vfsInternationalMode
+      ? 'Browse international virtual fixtures and odds. Sign in to place a wager.'
+      : 'Browse scheduled fixtures and odds. Sign in to place a wager.');
   renderLeagueCatalog(selectedLeague ? [selectedLeague] : leagues);
   const runningCount = activeRounds.filter((round) => round.status === 'RUNNING').length;
   elements.vfsCount.textContent = activeRounds.length
@@ -2413,11 +2554,20 @@ function renderLedgerHistory() {
     (ledgerPage + 1) * ledgerPageSize
   );
   for (const entry of pageEntries) {
-    const label = String(entry.entry_type ?? 'ACCOUNT_ACTIVITY').replaceAll('_', ' ');
+    const gameLabel = {
+      SPIN_MATCH: 'SPIN MATCH',
+      DOUBLE_SPIN: 'DOUBLE SPIN',
+      JET: 'SOVEREIGN JET'
+    }[entry.casino_game_code];
+    const label = gameLabel
+      ? `${gameLabel} · ${String(entry.entry_type ?? '').replaceAll('_', ' ')}`
+      : String(entry.entry_type ?? 'ACCOUNT_ACTIVITY').replaceAll('_', ' ');
     const reference = entry.withdrawal_id
       ? `${entry.withdrawal_id.slice(0, 8)} · ${String(entry.withdrawal_status).replaceAll('_', ' ')}`
       : entry.wager_id
         ? `${entry.wager_id.slice(0, 8)} · ${String(entry.wager_status ?? 'RECORDED').replaceAll('_', ' ')}`
+        : entry.casino_wager_id
+          ? `${entry.casino_wager_id.slice(0, 8)} · ${String(entry.wager_status ?? 'SETTLED')}`
         : '—';
     const row = node('tr');
     row.append(
@@ -2659,6 +2809,18 @@ function showSelectionInSlip() {
 
 function setActiveView(view, selectedLink = null) {
   if (view === 'bets') view = 'account';
+  if (view === 'vfs-international') {
+    vfsInternationalMode = true;
+    activeVfsLeagueCode = INTERNATIONAL_VFS_CODES.find((code) =>
+      virtualFootballState.leagues.some((league) => String(league.league_code) === code)
+    ) ?? 'UCL';
+    activeVfsMatchdayId = 'ALL';
+    vfsDisplayMode = 'matches';
+    for (const tab of document.querySelectorAll('[data-vfs-view]')) {
+      tab.setAttribute('aria-selected', String(tab.dataset.vfsView === 'matches'));
+    }
+    view = 'vfs';
+  }
   const previousView = activeView;
   activeView = view;
   for (const section of document.querySelectorAll('[data-view-membership]')) {
@@ -2688,8 +2850,10 @@ function setActiveView(view, selectedLink = null) {
     selectSlipType(preAviatorSlipType);
   }
   selectSlipType(selectedSlipType);
-  const navView = ({ aviator: 'aviator', practice: 'arena', 'on-demand': 'on-demand' })[activeView] ??
-    activeView;
+  const navView = activeView === 'vfs' && vfsInternationalMode
+    ? 'vfs-international'
+    : ({ aviator: 'aviator', practice: 'arena', 'on-demand': 'on-demand' })[activeView] ??
+      activeView;
   const selectedNavView = selectedLink
     ? selectedLink.dataset.view ?? selectedLink.dataset.openView
     : navView;
@@ -2756,6 +2920,90 @@ function renderState(payload) {
   renderWagerHistory();
 }
 
+function renderCasinoForms() {
+  const signedIn = Boolean(authToken);
+  for (const form of document.querySelectorAll('[data-casino-form]')) {
+    const gameCode = form.dataset.casinoForm;
+    const round = casinoRounds.get(gameCode);
+    form.elements.namedItem('roundId').value = round?.roundId ?? '';
+    form.querySelector('[data-casino-commitment]').textContent = round?.seedHash ??
+      (signedIn ? 'Preparing a committed round…' : 'Sign in to generate a round.');
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = !serviceOnline || (signedIn && !round) || form.dataset.submitting === 'true';
+  }
+}
+
+async function refreshCasinoRounds() {
+  if (!authToken) {
+    casinoRounds.clear();
+    renderCasinoForms();
+    return;
+  }
+  if (casinoRoundRequesting) return;
+  casinoRoundRequesting = true;
+  try {
+    const payload = await request('/api/casino/rounds');
+    if (!Array.isArray(payload.rounds)) {
+      throw new Error('The game-round service returned an invalid response.');
+    }
+    casinoRounds.clear();
+    for (const round of payload.rounds) {
+      if (typeof round.gameCode === 'string' &&
+          typeof round.roundId === 'string' &&
+          typeof round.seedHash === 'string') {
+        casinoRounds.set(round.gameCode, round);
+      }
+    }
+    renderCasinoForms();
+  } catch (error) {
+    console.error('[CLIENT] Could not prepare committed casino rounds.', error);
+    for (const form of document.querySelectorAll('[data-casino-form]')) {
+      const result = form.querySelector('[data-casino-result]');
+      result.textContent = error.message || 'A committed game round could not be prepared.';
+      result.dataset.state = 'error';
+    }
+  } finally {
+    casinoRoundRequesting = false;
+  }
+}
+
+function casinoOutcomeMessage(wager) {
+  const outcome = wager.outcome ?? {};
+  const result = wager.status === 'WON' ? `Won ${money(wager.payout)}.` : 'No payout this round.';
+  if (wager.gameCode === 'SPIN_MATCH') {
+    return `${outcome.color ?? 'Wheel'} · sector ${outcome.sector ?? '—'}. ${result}`;
+  }
+  if (wager.gameCode === 'DOUBLE_SPIN') {
+    return `${outcome.first ?? '—'} + ${outcome.second ?? '—'} · ${
+      outcome.matched ? 'Match' : 'No match'
+    }. ${result}`;
+  }
+  return `Jet crashed at ${formatMultiplier(outcome.crashMultiplier)} · target ${
+    formatMultiplier(outcome.targetMultiplier)
+  }. ${result}`;
+}
+
+function renderCasinoProof(form, wager) {
+  const proof = form.querySelector('[data-casino-proof]');
+  const content = form.querySelector('[data-casino-proof-content]');
+  content.textContent = [
+    `Round: ${wager.roundId}`,
+    `Published SHA-256 seed commitment: ${wager.serverSeedHash}`,
+    `Revealed server seed: ${wager.serverSeed}`,
+    `HMAC-SHA-256 outcome digest: ${wager.randomnessHash}`,
+    `Digest input: ${wager.roundId}:${wager.idempotencyKey}:${wager.requestHash}`,
+    'Verify SHA-256(seed) against the commitment, then recompute HMAC-SHA-256(seed, digest input).'
+  ].join('\n');
+  proof.hidden = false;
+}
+
+function createCasinoIdempotencyKey() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function updateActionState() {
   const signedIn = Boolean(authToken);
   elements.footballSubmit.disabled = !serviceOnline || !signedIn || !selectedSportsMarkets.length ||
@@ -2785,6 +3033,7 @@ function updateActionState() {
     !accountProfile || kycSubmitting || !['NOT_SUBMITTED', 'REJECTED'].includes(kycStatus);
   updateVirtualFootballAction();
   updatePotentialReturns();
+  renderCasinoForms();
 }
 
 async function refreshState() {
@@ -2848,6 +3097,68 @@ function connectRoundSocket() {
 function setIdempotencyKey() {
   if (!globalThis.crypto?.randomUUID) throw new Error('Secure wager requests are unavailable in this browser.');
   return globalThis.crypto.randomUUID();
+}
+
+for (const form of document.querySelectorAll('[data-casino-form]')) {
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!authToken) {
+      showMessage(elements.accountMessage, 'Sign in with a verified email before playing.');
+      if (auth?.currentUser) openAuthDialog('login');
+      else elements.signIn.click();
+      return;
+    }
+
+    const gameCode = form.dataset.casinoForm;
+    const roundId = form.querySelector('[name="roundId"]').value;
+    const stake = form.querySelector('[name="stake"]').value;
+    const selectionKey = form.querySelector('[name="selectionKey"]')?.value ??
+      (gameCode === 'JET' ? 'TARGET' : '');
+    const targetMultiplier = form.querySelector('[name="targetMultiplier"]')?.value;
+    const result = form.querySelector('[data-casino-result]');
+    const proof = form.querySelector('[data-casino-proof]');
+    const button = form.querySelector('button[type="submit"]');
+    const stage = form.closest('.casino-game-panel');
+    if (!roundId || !stake) {
+      result.textContent = 'A committed round and a valid stake are required.';
+      result.dataset.state = 'error';
+      return;
+    }
+
+    const idempotencyKey = createCasinoIdempotencyKey();
+    form.dataset.submitting = 'true';
+    button.disabled = true;
+    stage.classList.add('is-playing');
+    proof.hidden = true;
+    result.textContent = 'Submitting wager to the server…';
+    result.dataset.state = '';
+    try {
+      const wagerResponse = await request('/api/casino/play', {
+        method: 'POST',
+        body: {
+          gameCode,
+          roundId,
+          selectionKey,
+          stake,
+          ...(targetMultiplier ? { targetMultiplier } : {})
+        },
+        idempotencyKey
+      });
+      if (!wagerResponse.wager) throw new Error('The game service returned no wager result.');
+      result.textContent = casinoOutcomeMessage(wagerResponse.wager);
+      result.dataset.state = wagerResponse.wager.status === 'WON' ? 'success' : 'loss';
+      renderCasinoProof(form, wagerResponse.wager);
+      await Promise.all([refreshState(), refreshCasinoRounds()]);
+    } catch (error) {
+      console.error('[CLIENT] Casino wager could not be completed.', error);
+      result.textContent = error.message || 'The game service could not complete this wager.';
+      result.dataset.state = 'error';
+    } finally {
+      form.dataset.submitting = 'false';
+      stage.classList.remove('is-playing');
+      renderCasinoForms();
+    }
+  });
 }
 
 elements.footballForm.addEventListener('submit', async (event) => {
@@ -3020,6 +3331,7 @@ document.querySelectorAll('[data-aviator-mode]').forEach((button) => {
 });
 elements.vfsLeagueSelect.addEventListener('change', () => {
   activeVfsLeagueCode = elements.vfsLeagueSelect.value || 'ALL';
+  vfsInternationalMode = INTERNATIONAL_VFS_CODES.includes(activeVfsLeagueCode);
   activeVfsMatchdayId = 'ALL';
   selectedLiveRoundId = null;
   expandedVfsRoundId = null;
@@ -3657,6 +3969,7 @@ async function initializeFirebaseAuth() {
               : 'Sign in to view your account.'
       );
       await refreshState();
+      await refreshCasinoRounds();
       if (activeView === 'on-demand') await refreshOnDemandFootball();
       if (verifiedAccount && activeView === 'account') {
         await Promise.all([
@@ -3707,6 +4020,7 @@ window.setInterval(() => {
 }, 15_000);
 window.setInterval(updateClock, 1000);
 function animatePractice(timestamp) {
+  renderFlightAnimation(timestamp);
   if (activeView === 'vfs') renderPracticeMatch(timestamp);
   if (activeView === 'on-demand') renderOnDemandActionAnimation(timestamp);
   window.requestAnimationFrame(animatePractice);

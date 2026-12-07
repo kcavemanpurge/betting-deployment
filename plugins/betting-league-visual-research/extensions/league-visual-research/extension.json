@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "betting-deployment-league-display-research",
+      "displayName": "League Display Research",
+      "description": "Compare how sports betting sites organize leagues, competitions, and match lists."
+    }
+  ]
+}

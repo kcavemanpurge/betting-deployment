@@ -903,7 +903,7 @@ h2 {
   overflow: hidden;
   border: 1px solid #27343c;
   border-radius: 4px;
-  background: radial-gradient(ellipse at 68% 80%, #17332d 0%, #111a1d 34%, #090e13 82%);
+  background: radial-gradient(ellipse at 68% 80%, #18141a 0%, #0c0d12 38%, #050609 84%);
 }
 
 #flight-canvas {
@@ -915,7 +915,7 @@ h2 {
 
 .flight-grid {
   fill: none;
-  stroke: #8d9ba612;
+  stroke: #ff626812;
   stroke-width: 1.3;
 }
 
@@ -946,7 +946,7 @@ h2 {
   stroke: var(--red);
   stroke-width: 5;
   filter: drop-shadow(0 0 9px #fa3c47cc);
-  transition: cx 180ms linear, cy 180ms linear;
+  transition: none;
 }
 
 .flight-plane path {
@@ -986,7 +986,7 @@ h2 {
 .multiplier strong {
   display: block;
   margin-top: 8px;
-  color: #e4fff2;
+  color: #fff1f2;
   font: 700 clamp(38px, 5.5vw, 58px) var(--mono);
 }
 
@@ -999,6 +999,51 @@ h2 {
   font-size: 9px;
   text-align: center;
 }
+
+.aviator-panel > .panel-heading { order: 0; }
+.aviator-panel > .crash-history { order: 1; }
+.aviator-panel > #aviator-bet-forms { order: 2; }
+.aviator-panel > .aviator-play-layout { order: 3; }
+.aviator-panel > .round-details { order: 4; }
+.aviator-panel > .aviator-history { order: 5; }
+.aviator-panel > .aviator-arena-footer { order: 6; }
+
+.aviator-history {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #0c1015;
+}
+
+.aviator-history-summary {
+  min-height: 52px;
+  padding: 10px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.aviator-history-summary::-webkit-details-marker { display: none; }
+.aviator-history-summary > span:first-child { display: grid; gap: 4px; }
+.aviator-history-summary small {
+  color: var(--muted);
+  font: 8px var(--mono);
+}
+.aviator-history-summary strong { font-size: 11px; }
+.aviator-history-open {
+  color: var(--cyan);
+  font: 8px var(--mono);
+}
+.aviator-history[open] .aviator-history-open::after { content: " · CLOSE"; }
+.aviator-history:not([open]) .aviator-history-open::after { content: " →"; }
+.aviator-history > .module-history-heading,
+.aviator-history > .module-bet-history {
+  margin-inline: 13px;
+}
+.aviator-history > .module-history-heading { padding-top: 0; }
+.aviator-history > .module-bet-history { padding-bottom: 12px; }
 
 .round-details {
   padding: 10px 2px 6px;
@@ -1510,6 +1555,39 @@ h2 {
   background: #122a3a;
   color: #eef7fc;
 }
+
+.vfs-international-switcher {
+  grid-column: 1 / -1;
+  display: flex;
+  overflow-x: auto;
+  gap: 7px;
+  padding: 1px 0 3px;
+  scrollbar-width: thin;
+}
+
+.vfs-competition-button {
+  min-width: max-content;
+  min-height: 40px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #355468;
+  border-radius: 5px;
+  background: #0b161e;
+  color: #d7e5ec;
+  text-align: left;
+}
+
+.vfs-competition-button:hover,
+.vfs-competition-button.active {
+  border-color: var(--cyan);
+  background: #153528;
+  color: #fff;
+}
+
+.vfs-competition-icon { font-size: 15px; }
+.vfs-competition-name { font-size: 9px; font-weight: 700; }
 
 .vfs-season-tag {
   color: #9be0c6;
@@ -4547,4 +4625,298 @@ h2 {
   .right-rail .slip-content {
     padding-inline: 10px;
   }
+}
+
+.event-pagination {
+  min-height: 42px;
+  margin: 12px 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.event-page-button {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #111820;
+  color: var(--text);
+  font-size: 10px;
+}
+
+.event-page-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.event-page-status {
+  color: var(--muted);
+  font: 9px var(--mono);
+}
+
+.casino-game-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 0.9fr);
+  gap: 15px;
+  align-items: stretch;
+}
+
+.casino-wheel-stage,
+.double-spin-stage,
+.jet-stage {
+  min-height: 280px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  border: 1px solid #293540;
+  border-radius: 8px;
+  background: radial-gradient(ellipse at 50% 45%, #18242d 0, #0d1218 55%, #080b10 100%);
+}
+
+.casino-wheel-stage {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.casino-wheel-stage > p {
+  margin: 0;
+  color: var(--muted);
+  font: 8px var(--mono);
+}
+
+.casino-wheel-pointer {
+  position: absolute;
+  top: 24px;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  border-right: 10px solid transparent;
+  border-left: 10px solid transparent;
+  border-top: 21px solid var(--gold);
+  filter: drop-shadow(0 2px 6px #000);
+}
+
+.casino-wheel {
+  width: clamp(150px, 24vw, 208px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 8px solid #d5b568;
+  border-radius: 50%;
+  background: repeating-conic-gradient(#fa3c47 0deg 22.5deg, #121820 22.5deg 45deg);
+  box-shadow: 0 0 35px #fa3c4725, inset 0 0 0 5px #090d12;
+}
+
+.casino-wheel span {
+  width: 62px;
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border: 2px solid #d5b568;
+  border-radius: 50%;
+  background: #0c1116;
+  color: #fff;
+  font: 700 10px var(--mono);
+}
+
+.casino-wager-form {
+  min-width: 0;
+  padding: 16px;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #0b1016;
+}
+
+.casino-wager-form > label {
+  display: grid;
+  gap: 6px;
+  color: #c4cdd4;
+  font-size: 10px;
+}
+
+.casino-wager-form select,
+.casino-wager-form input {
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 10px;
+  border: 1px solid #2d3944;
+  border-radius: 5px;
+  background: #10171e;
+  color: var(--text);
+}
+
+.casino-wager-form .stake-entry {
+  margin-top: 0;
+}
+
+.casino-commitment {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font: 8px var(--mono);
+}
+
+.casino-commitment code,
+.casino-proof code {
+  overflow-wrap: anywhere;
+  color: #91ddbf;
+  font: 8px/1.6 var(--mono);
+}
+
+.casino-wager-form > button[type="submit"] {
+  min-height: 42px;
+  font-weight: 700;
+}
+
+.casino-wager-form > button[type="submit"]:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.casino-result {
+  min-height: 32px;
+  margin: 0;
+  color: #bac5cd;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.casino-result[data-state="success"] { color: #88e5bd; }
+.casino-result[data-state="loss"] { color: #f0c478; }
+.casino-result[data-state="error"] { color: #ff8a86; }
+
+.casino-proof {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.casino-proof summary {
+  margin-bottom: 8px;
+  color: var(--cyan);
+  cursor: pointer;
+  font: 8px var(--mono);
+}
+
+.casino-proof code {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.double-spin-stage {
+  padding: 16px;
+  gap: clamp(10px, 3vw, 26px);
+}
+
+.double-spin-stage .spin-wheel {
+  width: clamp(112px, 16vw, 156px);
+  border-color: #b6a4ff;
+  background: conic-gradient(
+    #41416b 0 90deg,
+    #17202b 90deg 180deg,
+    #8958a0 180deg 270deg,
+    #253c4a 270deg
+  );
+}
+
+.double-spin-stage .spin-wheel-alt {
+  background: conic-gradient(
+    #8958a0 0 90deg,
+    #253c4a 90deg 180deg,
+    #41416b 180deg 270deg,
+    #17202b 270deg
+  );
+}
+
+.double-spin-stage .spin-wheel i {
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 25px;
+  font-style: normal;
+}
+
+.double-spin-stage .spin-wheel::before,
+.double-spin-stage .spin-wheel::after {
+  background: #b6a4ff;
+}
+
+.double-spin-stage .spin-wheel i { border-color: #b6a4ff; }
+.double-spin-stage .spin-machine-link { color: #b6a4ff; }
+
+.jet-stage {
+  color: var(--red);
+}
+
+.jet-stage > strong {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  color: #fff;
+  font: 700 12px var(--mono);
+  letter-spacing: 0.25em;
+}
+
+.jet-plane {
+  position: relative;
+  z-index: 1;
+  color: #ff5962;
+  font-size: clamp(48px, 8vw, 76px);
+  transform: rotate(-18deg);
+  filter: drop-shadow(0 0 14px #fa3c47a6);
+}
+
+.jet-trail {
+  position: absolute;
+  width: 64%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #fa3c47aa);
+  transform: translate(-18%, 20px) rotate(-18deg);
+  box-shadow: 0 0 18px #fa3c4766;
+}
+
+.casino-game-panel.is-playing .casino-wheel,
+.casino-game-panel.is-playing .spin-wheel {
+  animation: casino-spin 1.15s cubic-bezier(.12, .72, .18, 1) both;
+}
+
+.casino-game-panel.is-playing .jet-plane {
+  animation: jet-launch 1.15s ease-in both;
+}
+
+@keyframes casino-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(1080deg); }
+}
+
+@keyframes jet-launch {
+  from { transform: translate(-20px, 14px) rotate(-18deg); }
+  to { transform: translate(120px, -90px) rotate(-18deg); }
+}
+
+@media (max-width: 700px) {
+  .casino-game-layout { grid-template-columns: minmax(0, 1fr); }
+  .casino-wheel-stage,
+  .double-spin-stage,
+  .jet-stage { min-height: 230px; }
+  .vfs-international-switcher {
+    grid-column: 1 / -1;
+    margin-inline: -2px;
+  }
+  .aviator-bet-panels { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .casino-game-panel.is-playing .casino-wheel,
+  .casino-game-panel.is-playing .spin-wheel,
+  .casino-game-panel.is-playing .jet-plane { animation: none; }
+  .flight-point { transition: none; }
 }

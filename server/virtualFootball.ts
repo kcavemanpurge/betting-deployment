@@ -11,7 +11,12 @@ export const virtualFootballLeagues = [
   'LALIGA',
   'SERIEA',
   'BUNDESLIGA',
-  'LIGUE1'
+  'LIGUE1',
+  'UCL',
+  'UEL',
+  'CWC',
+  'UNL',
+  'AFCON'
 ] as const;
 
 export type VirtualFootballLeagueCode = typeof virtualFootballLeagues[number];

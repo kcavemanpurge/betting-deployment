@@ -1,0 +1,6 @@
+{
+  "name": "betting-league-visual-research",
+  "version": "1.0.0",
+  "description": "A research canvas for comparing how sports betting sites present leagues and competitions.",
+  "extensions": "extensions/"
+}

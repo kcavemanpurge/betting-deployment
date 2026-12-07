@@ -8,10 +8,13 @@ import { AdminPushService } from './adminPushService.js';
 import {
   cashoutFootballWager,
   cashoutAviatorWager,
+  casinoGameCodes,
   DomainError,
+  ensureCasinoGameRounds,
   ensureUser,
   formatUnits,
   parseUnits,
+  placeCasinoGameWager,
   placeAviatorWager,
   placeFootballAccumulator,
   placeFootballWager,
@@ -108,6 +111,13 @@ const virtualFootballAccumulatorSchema = z.object({
     marketId: z.string().uuid()
   }).strict()).min(2).max(50),
   stake: z.string().max(32)
+}).strict();
+const casinoGameWagerSchema = z.object({
+  gameCode: z.enum(casinoGameCodes),
+  roundId: z.string().uuid(),
+  selectionKey: z.string().min(1).max(20),
+  stake: z.string().max(32),
+  targetMultiplier: z.string().max(16).optional()
 }).strict();
 const footballAccumulatorSchema = z.object({
   selections: z.array(z.object({
@@ -1114,6 +1124,7 @@ export function createApiRouter(
       const result = await pool.query<{
         ledger_entry_id: string;
         wager_id: string | null;
+        casino_wager_id: string | null;
         entry_type: string;
         promo_delta: string;
         withdrawable_delta: string;
@@ -1123,14 +1134,17 @@ export function createApiRouter(
         withdrawal_id: string | null;
         withdrawal_status: string | null;
         withdrawal_amount_units: string | null;
+        casino_game_code: string | null;
       }>(
-        `SELECT le.ledger_entry_id, le.wager_id, le.entry_type,
+        `SELECT le.ledger_entry_id, le.wager_id, le.casino_wager_id, le.entry_type,
                 le.promo_delta, le.withdrawable_delta, le.created_at,
                 w.wager_type, w.status AS wager_status,
+                cgw.game_code AS casino_game_code,
                 wr.withdrawal_id, wr.status AS withdrawal_status,
                 wr.amount_units AS withdrawal_amount_units
          FROM ledger_entries le
          LEFT JOIN wagers w ON w.wager_id = le.wager_id
+         LEFT JOIN casino_game_wagers cgw ON cgw.wager_id = le.casino_wager_id
          LEFT JOIN withdrawal_requests wr
            ON le.idempotency_key = 'withdrawal:' || wr.withdrawal_id::TEXT
           AND wr.user_id = le.user_id
@@ -1143,12 +1157,14 @@ export function createApiRouter(
         entries: result.rows.map((entry) => ({
           ledger_entry_id: entry.ledger_entry_id,
           wager_id: entry.wager_id,
+          casino_wager_id: entry.casino_wager_id,
           entry_type: entry.entry_type,
           promo_delta: formatUnits(entry.promo_delta),
           withdrawable_delta: formatUnits(entry.withdrawable_delta),
           created_at: entry.created_at.toISOString(),
           wager_type: entry.wager_type,
           wager_status: entry.wager_status,
+          casino_game_code: entry.casino_game_code,
           withdrawal_id: entry.withdrawal_id,
           withdrawal_status: entry.withdrawal_status,
           withdrawal_amount: entry.withdrawal_amount_units
@@ -1421,6 +1437,38 @@ export function createApiRouter(
         roundId: body.roundId,
         stake: body.stake,
         autoCashout: body.autoCashout,
+        idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+      });
+      res.status(201).json({ wager });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/casino/rounds', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      await ensureUser(pool, identity);
+      res.json({ rounds: await ensureCasinoGameRounds(pool, identity.uid) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post('/casino/play', authenticate(verifyToken), async (req, res, next) => {
+    try {
+      const identity = identityFrom(req);
+      const body = parseBody(casinoGameWagerSchema, req.body);
+      parseUnits(body.stake);
+      if (body.targetMultiplier !== undefined) parseUnits(body.targetMultiplier);
+      await ensureUser(pool, identity);
+      const wager = await placeCasinoGameWager(pool, {
+        userId: identity.uid,
+        gameCode: body.gameCode,
+        roundId: body.roundId,
+        selectionKey: body.selectionKey,
+        stake: body.stake,
+        targetMultiplier: body.targetMultiplier,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
       });
       res.status(201).json({ wager });

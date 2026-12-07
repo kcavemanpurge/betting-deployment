@@ -74,12 +74,11 @@
         </div>
       </details>
       <p class="nav-label account-nav-label">VIRTUAL GAMES</p>
-      <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFL</small></a>
-      <a class="nav-link" href="#on-demand-vfs" data-open-view="on-demand"><span>◉</span>On-Demand VFL</a>
+      <a class="nav-link" href="#virtual-football" data-open-view="vfs-international"><span>⚽</span>International VFL <small>5 cups</small></a>
       <a class="nav-link" href="#aviator" data-open-view="aviator"><span>✈</span>Aviator</a>
-      <a class="nav-link" href="#voltors-2" data-open-view="voltors-2"><span>V2</span>Voters 2</a>
-      <a class="nav-link" href="#international-football" data-open-view="international-football"><span>◎</span>International Football</a>
-      <a class="nav-link" href="#spin-machine" data-open-view="spin-machine"><span>◉</span>Spin Machine</a>
+      <a class="nav-link" href="#spin-match" data-open-view="spin-match"><span>◉</span>Spin Match</a>
+      <a class="nav-link" href="#jet-game" data-open-view="jet-game"><span>✈</span>Sovereign Jet</a>
+      <a class="nav-link" href="#double-spin" data-open-view="double-spin"><span>◎</span>Double Spin</a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
       <a class="nav-link" href="#account" data-view="account"><span>♙</span>My Bets &amp; Account</a>
     </aside>
@@ -90,7 +89,7 @@
           <div>
             <p class="eyebrow">SOVEREIGN BETS · GAME ARENA</p>
             <h1 id="hub-title">One arena. Every way to play.</h1>
-            <p class="subhead">Five game spaces, with scheduled and instant-start VFL together in one place.</p>
+            <p class="subhead">Five playable experiences: international virtual football, Aviator, and three original casino games.</p>
             <p id="account-message" class="inline-message" role="status" aria-live="polite">Sign in to view your account.</p>
           </div>
         </div>
@@ -103,97 +102,103 @@
             <span class="hub-card-icon">✈</span><small>GAME ARENA</small><strong>Aviator Flight</strong>
             <span>Follow live flights and manage your wagers.</span><b>Enter flight arena →</b>
           </a>
-          <article class="hub-card hub-card-vfl">
-            <span class="hub-card-icon">⚽</span><small>VIRTUAL FOOTBALL</small><strong>VFL Matchday</strong>
-            <span>Browse scheduled fixtures or start a match on demand.</span>
-            <div class="hub-card-actions">
-              <a class="hub-card-action" href="#virtual-football" data-open-view="vfs">Scheduled matches →</a>
-              <a class="hub-card-action" href="#on-demand-vfs" data-open-view="on-demand">On-demand VFL →</a>
-            </div>
-          </article>
-          <a class="hub-card" href="#voltors-2" data-open-view="voltors-2">
-            <span class="hub-card-icon">V2</span><small>GAME PREVIEW · WAGERING OFF</small><strong>Voters 2</strong>
-            <span>Game space reserved for the requested Voters 2 experience.</span><b>Open preview →</b>
+          <a class="hub-card hub-card-vfl" href="#virtual-football" data-open-view="vfs-international">
+            <span class="hub-card-icon">⚽</span><small>INTERNATIONAL VIRTUAL FOOTBALL</small><strong>Sovereign VFL</strong>
+            <span>Five cup and national-team competitions with animated match play and server-settled markets.</span><b>Enter international VFL →</b>
           </a>
-          <a class="hub-card" href="#international-football" data-open-view="international-football">
-            <span class="hub-card-icon">◎</span><small>INTERNATIONAL FIXTURES · FEED PENDING</small><strong>International Football</strong>
-            <span>Champions League, Europa, Club World Cup, and Nations League.</span><b>Open tournament lobby →</b>
+          <a class="hub-card" href="#spin-match" data-open-view="spin-match">
+            <span class="hub-card-icon">◉</span><small>ORIGINAL WHEEL GAME</small><strong>Spin Match</strong>
+            <span>Choose red or black on a 16-sector wheel. Winning returns 1.90× your stake.</span><b>Play Spin Match →</b>
           </a>
-          <a class="hub-card" href="#spin-machine" data-open-view="spin-machine">
-            <span class="hub-card-icon">◉</span><small>GAME PREVIEW · WAGERING OFF</small><strong>Spin Machine</strong>
-            <span>A two-wheel game shell, awaiting approved outcomes and rules.</span><b>Open preview →</b>
+          <a class="hub-card" href="#jet-game" data-open-view="jet-game">
+            <span class="hub-card-icon">✈</span><small>ORIGINAL CRASH GAME</small><strong>Sovereign Jet</strong>
+            <span>Set your cash-out target from 1.01× to 1,000× against a committed crash round.</span><b>Enter Jet arena →</b>
+          </a>
+          <a class="hub-card" href="#double-spin" data-open-view="double-spin">
+            <span class="hub-card-icon">◎</span><small>ORIGINAL TWO-WHEEL GAME</small><strong>Double Spin</strong>
+            <span>Pick whether two four-symbol wheels match. Published odds include the stake.</span><b>Play Double Spin →</b>
           </a>
         </div>
       </section>
 
-      <section class="panel arena-module" id="voltors-2" aria-labelledby="voltors-2-title" data-view-membership="voltors-2">
+      <section class="panel arena-module casino-game-panel" id="spin-match" aria-labelledby="spin-match-title" data-view-membership="spin-match">
         <div class="panel-heading">
-          <div><p class="eyebrow">GAME ARENA · PREVIEW</p><h2 id="voltors-2-title">Voters 2</h2></div>
-          <span class="status-chip">WAGERING OFF</span>
+          <div><p class="eyebrow">GAME ARENA · ORIGINAL WHEEL GAME</p><h2 id="spin-match-title">Spin Match</h2></div>
+          <span class="status-chip">COMMITTED ROUND</span>
         </div>
-        <div class="arena-module-intro">
-          <div class="arena-module-mark" aria-hidden="true">V2</div>
-          <div>
-            <h3>Game space ready for specification</h3>
-            <p>This preview reserves a place for Voters 2. Play and wagering stay disabled until the exact game rules, verified result source, and settlement process are configured.</p>
+        <div class="casino-game-layout">
+          <div class="casino-wheel-stage" aria-label="16-sector red and black wheel">
+            <div class="casino-wheel-pointer" aria-hidden="true"></div>
+            <div class="casino-wheel" aria-hidden="true"><span>SPIN</span></div>
+            <p>16 equal sectors · 8 red · 8 black</p>
           </div>
+          <form class="casino-wager-form" data-casino-form="SPIN_MATCH">
+            <input type="hidden" name="roundId">
+            <label>Pick a colour<select name="selectionKey"><option value="RED">Red · 1.90×</option><option value="BLACK">Black · 1.90×</option></select></label>
+            <label>Stake<div class="stake-entry"><span>$</span><input name="stake" type="number" min="0.01" step="0.01" inputmode="decimal" required></div></label>
+            <p class="casino-commitment">Next round seed commitment <code data-casino-commitment>Sign in to generate a round.</code></p>
+            <button class="button button-primary" type="submit" disabled>Spin Match</button>
+            <p class="casino-result" data-casino-result role="status" aria-live="polite">A winning pick returns 1.90× stake (95% theoretical return).</p>
+            <details class="casino-proof" data-casino-proof hidden><summary>Fairness proof</summary><code data-casino-proof-content></code></details>
+          </form>
         </div>
         <div class="arena-module-footer">
-          <span>PREVIEW ONLY · NO WAGERS ACCEPTED</span>
+          <span>SERVER-SETTLED · SEED COMMITTED BEFORE PLAY</span>
           <a class="practice-back" href="#market-board" data-open-view="arena">Back to Game Arena</a>
         </div>
       </section>
 
-      <section class="panel arena-module" id="international-football" aria-labelledby="international-football-title" data-view-membership="international-football">
+      <section class="panel arena-module casino-game-panel" id="jet-game" aria-labelledby="jet-game-title" data-view-membership="jet-game">
         <div class="panel-heading">
-          <div><p class="eyebrow">VIRTUAL EVENTS · INTERNATIONAL</p><h2 id="international-football-title">International Football</h2></div>
-          <span class="status-chip">FIXTURE FEED PENDING</span>
+          <div><p class="eyebrow">GAME ARENA · ORIGINAL CRASH GAME</p><h2 id="jet-game-title">Sovereign Jet</h2></div>
+          <span class="status-chip">1.01× — 1,000×</span>
         </div>
-        <p class="arena-module-copy">The international-only lobby is reserved for cup and national-team competitions. No fixtures or prices are shown until a verified feed is connected.</p>
-        <div class="competition-list" aria-label="Planned competitions">
-          <span>UEFA Champions League</span>
-          <span>UEFA Europa League</span>
-          <span>FIFA Club World Cup</span>
-          <span>UEFA Nations League</span>
-        </div>
-        <div class="arena-empty-state">
-          <strong>No verified international fixtures yet</strong>
-          <span>Competition identifiers and result settlement must be configured before this lobby can accept wagers.</span>
+        <div class="casino-game-layout">
+          <div class="jet-stage" aria-hidden="true"><span class="jet-trail"></span><span class="jet-plane">✈</span><strong>JET</strong></div>
+          <form class="casino-wager-form" data-casino-form="JET">
+            <input type="hidden" name="roundId">
+            <label>Auto cash-out target<div class="stake-entry"><span>×</span><input name="targetMultiplier" type="number" min="1.01" max="1000" step="0.01" value="2.00" inputmode="decimal" required></div></label>
+            <label>Stake<div class="stake-entry"><span>$</span><input name="stake" type="number" min="0.01" step="0.01" inputmode="decimal" required></div></label>
+            <p class="casino-commitment">Next round seed commitment <code data-casino-commitment>Sign in to generate a round.</code></p>
+            <button class="button button-primary" type="submit" disabled>Place Jet wager</button>
+            <p class="casino-result" data-casino-result role="status" aria-live="polite">Set a target from 1.01× to 1,000×. The round's committed crash point decides the result.</p>
+            <details class="casino-proof" data-casino-proof hidden><summary>Fairness proof</summary><code data-casino-proof-content></code></details>
+          </form>
         </div>
         <div class="arena-module-footer">
-          <span>PREVIEW ONLY · NO WAGERS ACCEPTED</span>
+          <span>SERVER-SETTLED · SEED COMMITTED BEFORE PLAY</span>
           <a class="practice-back" href="#market-board" data-open-view="arena">Back to Game Arena</a>
         </div>
       </section>
 
-      <section class="panel arena-module" id="spin-machine" aria-labelledby="spin-machine-title" data-view-membership="spin-machine">
+      <section class="panel arena-module casino-game-panel" id="double-spin" aria-labelledby="double-spin-title" data-view-membership="double-spin">
         <div class="panel-heading">
-          <div><p class="eyebrow">GAME ARENA · TWO-WHEEL PREVIEW</p><h2 id="spin-machine-title">Spin Machine</h2></div>
-          <span class="status-chip">WAGERING OFF</span>
+          <div><p class="eyebrow">GAME ARENA · ORIGINAL TWO-WHEEL GAME</p><h2 id="double-spin-title">Double Spin</h2></div>
+          <span class="status-chip">COMMITTED ROUND</span>
         </div>
-        <p class="arena-module-copy">A visual two-wheel layout is in place. Spin controls stay disabled until the symbol set, odds, and outcome verification rules are approved.</p>
-        <div class="spin-machine-preview" role="img" aria-label="Two unconfigured game wheels">
-          <div class="spin-wheel-wrap">
-            <span>WHEEL A</span>
-            <div class="spin-wheel"><i></i></div>
+        <div class="casino-game-layout">
+          <div class="double-spin-stage" aria-label="Two four-symbol wheels">
+            <div class="spin-wheel-wrap"><span>WHEEL A</span><div class="spin-wheel"><i>☀</i></div></div>
+            <span class="spin-machine-link" aria-hidden="true">×</span>
+            <div class="spin-wheel-wrap"><span>WHEEL B</span><div class="spin-wheel spin-wheel-alt"><i>☾</i></div></div>
           </div>
-          <div class="spin-machine-link" aria-hidden="true">×</div>
-          <div class="spin-wheel-wrap">
-            <span>WHEEL B</span>
-            <div class="spin-wheel spin-wheel-alt"><i></i></div>
-          </div>
-        </div>
-        <div class="spin-machine-controls">
-          <button class="button button-primary" type="button" disabled>Spin unavailable</button>
-          <span>Outcomes and settlement are not configured.</span>
+          <form class="casino-wager-form" data-casino-form="DOUBLE_SPIN">
+            <input type="hidden" name="roundId">
+            <label>Choose outcome<select name="selectionKey"><option value="MATCH">Match · 3.80×</option><option value="NO_MATCH">No match · 1.2666×</option></select></label>
+            <label>Stake<div class="stake-entry"><span>$</span><input name="stake" type="number" min="0.01" step="0.01" inputmode="decimal" required></div></label>
+            <p class="casino-commitment">Next round seed commitment <code data-casino-commitment>Sign in to generate a round.</code></p>
+            <button class="button button-primary" type="submit" disabled>Spin both wheels</button>
+            <p class="casino-result" data-casino-result role="status" aria-live="polite">Each wheel has four equal symbols. Published returns include the stake.</p>
+            <details class="casino-proof" data-casino-proof hidden><summary>Fairness proof</summary><code data-casino-proof-content></code></details>
+          </form>
         </div>
         <div class="arena-module-footer">
-          <span>PREVIEW ONLY · NO WAGERS ACCEPTED</span>
+          <span>SERVER-SETTLED · SEED COMMITTED BEFORE PLAY</span>
           <a class="practice-back" href="#market-board" data-open-view="arena">Back to Game Arena</a>
         </div>
       </section>
 
-      <section class="panel on-demand-panel" id="on-demand-vfs" aria-labelledby="on-demand-title" data-view-membership="on-demand">
+      <section class="panel on-demand-panel" id="on-demand-vfs" aria-labelledby="on-demand-title" data-view-membership="legacy-on-demand">
         <div class="panel-heading">
           <div><p class="eyebrow">ON-DEMAND VFL · LIVE &amp; RECENT</p><h2 id="on-demand-title">On-Demand Virtual Football</h2></div>
           <span id="on-demand-arena-status" class="status-chip">CONNECTING</span>
@@ -323,10 +328,14 @@
           <div class="crash-history-heading"><strong>TOP ROUND MULTIPLIERS</strong><small>LAST 10 ROUNDS</small></div>
           <div id="recent-crashes" class="recent-crashes" aria-live="polite"><span class="crash-history-empty">No completed flights yet.</span></div>
         </div>
-        <section class="module-history" aria-labelledby="aviator-history-title">
-          <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · AVIATOR</p><h3 id="aviator-history-title">My Aviator tickets</h3></div><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
+        <details class="module-history aviator-history">
+          <summary class="aviator-history-summary">
+            <span><small>ACCOUNT · AVIATOR</small><strong id="aviator-history-title">My Aviator tickets</strong></span>
+            <span class="aviator-history-open">Open history</span>
+          </summary>
+          <div class="module-history-heading"><span></span><button class="history-refresh" type="button" data-refresh-history="AVIATOR">Refresh</button></div>
           <div id="aviator-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see Aviator wagers.</p></div>
-        </section>
+        </details>
         <div class="aviator-play-layout">
           <div class="flight-stage">
             <svg id="flight-canvas" viewBox="0 0 1000 400" role="img" aria-label="Flight multiplier trajectory">
@@ -432,6 +441,7 @@
         </div>
         <p id="markets-empty" class="empty-state">No open markets are available right now.</p>
         <div id="market-events" class="event-list" aria-label="Available sports markets"></div>
+        <nav id="markets-pagination" class="event-pagination" aria-label="Market pages" hidden></nav>
       </section>
 
       <section class="panel event-section" id="all-sports" aria-labelledby="sports-title" data-view-membership="sports" data-event-view="sports">
@@ -445,6 +455,7 @@
         </div>
         <p id="sports-empty" class="empty-state">No upcoming fixtures are available for the selected filters.</p>
         <div id="sports-events" class="event-list" aria-label="Upcoming sports events"></div>
+        <nav id="sports-pagination" class="event-pagination" aria-label="Upcoming event pages" hidden></nav>
         <section class="module-history" aria-labelledby="sports-history-title">
           <div class="module-history-heading"><div><p class="eyebrow">ACCOUNT · SPORTS</p><h3 id="sports-history-title">My sports tickets</h3></div><button class="history-refresh" type="button" data-refresh-history="FOOTBALL">Refresh</button></div>
           <div id="sports-bet-history" class="module-bet-history"><p class="history-empty">Sign in to see sports wagers.</p></div>
@@ -462,6 +473,7 @@
         </div>
         <p id="live-empty" class="empty-state">No active live events are available right now.</p>
         <div id="live-events-list" class="event-list" aria-label="Active live sports events"></div>
+        <nav id="live-pagination" class="event-pagination" aria-label="Live event pages" hidden></nav>
         <section class="hot-matches-widget" aria-labelledby="hot-matches-title">
           <div class="hot-matches-heading"><div><p class="eyebrow">LIVE TRACKER</p><h3 id="hot-matches-title">Hottest matches</h3></div><span>TOP 10</span></div>
           <div id="hot-matches-list" class="hot-matches-list"><p class="history-empty">Live events will appear here when available.</p></div>
@@ -479,7 +491,7 @@
 
       <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
         <div class="panel-heading">
-        <div><p class="eyebrow">VIRTUAL FOOTBALL · SCHEDULED LEAGUES</p><h2 id="vfs-title">Matches</h2></div>
+        <div><p id="vfs-eyebrow" class="eyebrow">VIRTUAL FOOTBALL · INTERNATIONAL TOURNAMENTS</p><h2 id="vfs-title">Matches</h2></div>
           <span id="vfs-count" class="status-chip">CONNECTING</span>
         </div>
         <div class="vfs-view-tabs" role="tablist" aria-label="Virtual football views">
@@ -492,6 +504,7 @@
         </div>
         <div class="vfs-matchday-bar">
           <span id="vfs-season-tag" class="vfs-season-tag">ALL LEAGUES</span>
+          <div id="vfs-international-switcher" class="vfs-international-switcher" role="group" aria-label="International VFL competitions" hidden></div>
           <label class="vfs-league-select-wrap">
             <span class="sr-only">Select virtual football league</span>
             <select id="vfs-league-select" aria-label="Select virtual football league">
@@ -726,7 +739,7 @@
     <div class="footer-brand"><strong>SOVEREIGN <i>BETS</i></strong><span>Sports, virtual football and live play.</span></div>
     <div class="footer-links">
       <div><strong>SPORTSBOOK</strong><a href="#market-board" data-view="markets">Lobby</a><a href="#live-events" data-view="live">Live events</a><a href="#all-sports" data-view="sports">Upcoming events</a></div>
-      <div><strong>GAMES</strong><a href="#virtual-football" data-view="vfs">Virtual football</a><a href="#on-demand-vfs" data-open-view="on-demand">On-Demand VFL</a><a href="#aviator" data-open-view="aviator">Aviator</a><a href="#voltors-2" data-open-view="voltors-2">Voters 2 preview</a><a href="#international-football" data-open-view="international-football">International Football</a><a href="#spin-machine" data-open-view="spin-machine">Spin Machine preview</a></div>
+      <div><strong>GAMES</strong><a href="#virtual-football" data-open-view="vfs-international">International VFL</a><a href="#aviator" data-open-view="aviator">Aviator</a><a href="#spin-match" data-open-view="spin-match">Spin Match</a><a href="#jet-game" data-open-view="jet-game">Sovereign Jet</a><a href="#double-spin" data-open-view="double-spin">Double Spin</a></div>
       <div><strong>ACCOUNT</strong><a href="#account" data-view="account">My Bets &amp; history</a><a href="#account" data-open-view="account">Withdrawals</a></div>
     </div>
   </footer>

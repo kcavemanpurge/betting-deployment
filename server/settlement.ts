@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 
 export const MONEY_SCALE = 10_000n;
@@ -1500,5 +1500,355 @@ export async function cashoutAviatorWager(
       wager: wagerResponse(responseRow),
       multiplier: formatUnits(cappedMultiplier)
     };
+  });
+}
+
+export const casinoGameCodes = ['SPIN_MATCH', 'DOUBLE_SPIN', 'JET'] as const;
+export type CasinoGameCode = typeof casinoGameCodes[number];
+
+export interface CasinoRoundCommitment {
+  gameCode: CasinoGameCode;
+  roundId: string;
+  seedHash: string;
+}
+
+interface CasinoGameRoundRow extends QueryResultRow {
+  round_id: string;
+  game_code: CasinoGameCode;
+  server_seed: string;
+  seed_hash: string;
+}
+
+interface CasinoGameWagerRow extends QueryResultRow {
+  wager_id: string;
+  round_id: string;
+  game_code: CasinoGameCode;
+  selection_key: string;
+  stake_units: string;
+  payout_multiplier_x10000: string;
+  payout_units: string;
+  status: 'WON' | 'LOST';
+  outcome_json: Record<string, string | number | boolean>;
+  server_seed_hash: string;
+  server_seed_reveal: string;
+  randomness_hash: string;
+  request_hash: string;
+}
+
+export interface CasinoGameOutcome {
+  outcomeKey: string;
+  won: boolean;
+  payoutMultiplierX10000: bigint;
+  details: Record<string, string | number | boolean>;
+}
+
+const casinoSymbols = ['SUN', 'MOON', 'STAR', 'ORBIT'] as const;
+
+export function evaluateCasinoGame(
+  gameCode: CasinoGameCode,
+  selectionKey: string,
+  randomness: Buffer,
+  targetMultiplierX10000: bigint | null = null
+): CasinoGameOutcome {
+  if (randomness.length < 8) throw new Error('Casino randomness must contain at least 8 bytes.');
+
+  if (gameCode === 'SPIN_MATCH') {
+    if (!['RED', 'BLACK'].includes(selectionKey) || targetMultiplierX10000 !== null) {
+      throw new DomainError('Choose RED or BLACK for Spin Match.', 400);
+    }
+    const sector = randomness.readUInt32BE(0) % 16;
+    const color = sector % 2 === 0 ? 'RED' : 'BLACK';
+    const won = selectionKey === color;
+    return {
+      outcomeKey: color,
+      won,
+      payoutMultiplierX10000: won ? 19_000n : 0n,
+      details: { sector: sector + 1, color }
+    };
+  }
+
+  if (gameCode === 'DOUBLE_SPIN') {
+    if (!['MATCH', 'NO_MATCH'].includes(selectionKey) || targetMultiplierX10000 !== null) {
+      throw new DomainError('Choose MATCH or NO MATCH for Double Spin.', 400);
+    }
+    const first = casinoSymbols[randomness.readUInt32BE(0) % casinoSymbols.length]!;
+    const second = casinoSymbols[randomness.readUInt32BE(4) % casinoSymbols.length]!;
+    const matched = first === second;
+    const won = selectionKey === (matched ? 'MATCH' : 'NO_MATCH');
+    return {
+      outcomeKey: `${first}:${second}`,
+      won,
+      payoutMultiplierX10000: won
+        ? selectionKey === 'MATCH' ? 38_000n : 12_666n
+        : 0n,
+      details: { first, second, matched }
+    };
+  }
+
+  if (selectionKey !== 'TARGET' || targetMultiplierX10000 === null ||
+      targetMultiplierX10000 < 10_100n || targetMultiplierX10000 > 10_000_000n) {
+    throw new DomainError('Choose a Jet target from 1.01x to 1,000.00x.', 400);
+  }
+  const roll = randomness.readUInt32BE(0) % 10_000;
+  const crashMultiplierX10000 = roll < 100
+    ? 10_000n
+    : 100_000_000n / BigInt(10_000 - roll);
+  const cappedCrashMultiplier = crashMultiplierX10000 > 10_000_000n
+    ? 10_000_000n
+    : crashMultiplierX10000;
+  const won = cappedCrashMultiplier >= targetMultiplierX10000;
+  return {
+    outcomeKey: formatUnits(cappedCrashMultiplier),
+    won,
+    payoutMultiplierX10000: won ? targetMultiplierX10000 : 0n,
+    details: {
+      crashMultiplier: formatUnits(cappedCrashMultiplier),
+      targetMultiplier: formatUnits(targetMultiplierX10000)
+    }
+  };
+}
+
+export async function ensureCasinoGameRounds(
+  pool: Pool,
+  userId: string
+): Promise<CasinoRoundCommitment[]> {
+  return inTransaction(pool, async (client) => {
+    for (const gameCode of casinoGameCodes) {
+      const serverSeed = randomBytes(32).toString('hex');
+      const seedHash = createHash('sha256').update(serverSeed).digest('hex');
+      await client.query(
+        `INSERT INTO casino_game_rounds (user_id, game_code, server_seed, seed_hash)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id, game_code) WHERE status = 'OPEN' DO NOTHING`,
+        [userId, gameCode, serverSeed, seedHash]
+      );
+    }
+    const rounds = await client.query<CasinoGameRoundRow>(
+      `SELECT round_id, game_code, seed_hash
+       FROM casino_game_rounds
+       WHERE user_id = $1 AND status = 'OPEN'
+       ORDER BY game_code`,
+      [userId]
+    );
+    return rounds.rows.map((round) => ({
+      gameCode: round.game_code,
+      roundId: round.round_id,
+      seedHash: round.seed_hash
+    }));
+  });
+}
+
+function casinoGameWagerResponse(row: CasinoGameWagerRow, idempotencyKey: string) {
+  return {
+    wagerId: row.wager_id,
+    roundId: row.round_id,
+    gameCode: row.game_code,
+    selection: row.selection_key,
+    stake: formatUnits(row.stake_units),
+    payout: formatUnits(row.payout_units),
+    status: row.status,
+    payoutMultiplier: formatUnits(row.payout_multiplier_x10000),
+    outcome: row.outcome_json,
+    serverSeedHash: row.server_seed_hash,
+    serverSeed: row.server_seed_reveal,
+    randomnessHash: row.randomness_hash,
+    requestHash: row.request_hash,
+    idempotencyKey
+  };
+}
+
+async function findExistingCasinoGameWager(
+  client: PoolClient,
+  userId: string,
+  idempotencyKey: string,
+  requestHash: string
+): Promise<CasinoGameWagerRow | null> {
+  const result = await client.query<CasinoGameWagerRow>(
+    `SELECT wager_id, round_id, game_code, selection_key, stake_units,
+            payout_multiplier_x10000, payout_units, status, outcome_json,
+            server_seed_hash, server_seed_reveal, randomness_hash, request_hash
+     FROM casino_game_wagers
+     WHERE user_id = $1 AND idempotency_key = $2`,
+    [userId, idempotencyKey]
+  );
+  const row = result.rows[0];
+  if (row && row.request_hash !== requestHash) {
+    throw new DomainError('This idempotency key was already used for a different request.', 409);
+  }
+  return row ?? null;
+}
+
+export async function placeCasinoGameWager(
+  pool: Pool,
+  input: {
+    userId: string;
+    gameCode: CasinoGameCode;
+    roundId: string;
+    selectionKey: string;
+    stake: string;
+    targetMultiplier?: string;
+    idempotencyKey: string;
+  }
+) {
+  const stake = parseUnits(input.stake);
+  if (stake <= 0n || stake > MAX_STAKE_UNITS) {
+    throw new DomainError('Stake is outside the allowed range.', 400);
+  }
+  const targetMultiplier = input.targetMultiplier === undefined
+    ? null
+    : parseUnits(input.targetMultiplier);
+  const request = {
+    gameCode: input.gameCode,
+    roundId: input.roundId,
+    selectionKey: input.selectionKey,
+    stake: input.stake,
+    targetMultiplier: input.targetMultiplier ?? null
+  };
+  const requestHash = hashRequest(request);
+  const idempotencyKey = validateIdempotencyKey(input.idempotencyKey);
+
+  return inTransaction(pool, async (client) => {
+    const prior = await findExistingCasinoGameWager(
+      client,
+      input.userId,
+      idempotencyKey,
+      requestHash
+    );
+    if (prior) {
+      return casinoGameWagerResponse(prior, idempotencyKey);
+    }
+
+    const roundResult = await client.query<CasinoGameRoundRow>(
+      `SELECT round_id, game_code, server_seed, seed_hash
+       FROM casino_game_rounds
+       WHERE round_id = $1 AND user_id = $2 AND game_code = $3 AND status = 'OPEN'
+       FOR UPDATE`,
+      [input.roundId, input.userId, input.gameCode]
+    );
+    const round = roundResult.rows[0];
+    if (!round) {
+      const completed = await findExistingCasinoGameWager(
+        client,
+        input.userId,
+        idempotencyKey,
+        requestHash
+      );
+      if (completed) return casinoGameWagerResponse(completed, idempotencyKey);
+      throw new DomainError('This committed game round is no longer available.', 409);
+    }
+    if (createHash('sha256').update(round.server_seed).digest('hex') !== round.seed_hash) {
+      throw new Error('Casino round seed does not match its published commitment.');
+    }
+
+    const user = await lockUser(client, input.userId);
+    const raced = await findExistingCasinoGameWager(
+      client,
+      input.userId,
+      idempotencyKey,
+      requestHash
+    );
+    if (raced) {
+      return casinoGameWagerResponse(raced, idempotencyKey);
+    }
+
+    const randomness = createHmac('sha256', Buffer.from(round.server_seed, 'hex'))
+      .update(`${round.round_id}:${idempotencyKey}:${requestHash}`)
+      .digest();
+    const outcome = evaluateCasinoGame(
+      input.gameCode,
+      input.selectionKey,
+      randomness,
+      targetMultiplier
+    );
+    const split = splitStake(stake, user);
+    const payout = outcome.won
+      ? calculatePayout(stake, outcome.payoutMultiplierX10000)
+      : 0n;
+    const wagerResult = await client.query<CasinoGameWagerRow>(
+      `INSERT INTO casino_game_wagers
+        (round_id, user_id, game_code, selection_key, stake_units,
+         promo_stake_units, withdrawable_stake_units, payout_multiplier_x10000,
+         payout_units, status, outcome_json, server_seed_hash, server_seed_reveal,
+         randomness_hash, idempotency_key, request_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::JSONB, $12, $13, $14, $15, $16)
+       RETURNING wager_id, round_id, game_code, selection_key, stake_units,
+                 payout_multiplier_x10000, payout_units, status, outcome_json,
+                 server_seed_hash, server_seed_reveal, randomness_hash, request_hash`,
+      [
+        round.round_id,
+        input.userId,
+        input.gameCode,
+        input.selectionKey,
+        stake.toString(),
+        split.promo.toString(),
+        split.withdrawable.toString(),
+        outcome.payoutMultiplierX10000.toString(),
+        payout.toString(),
+        outcome.won ? 'WON' : 'LOST',
+        JSON.stringify({ key: outcome.outcomeKey, ...outcome.details }),
+        round.seed_hash,
+        round.server_seed,
+        randomness.toString('hex'),
+        idempotencyKey,
+        requestHash
+      ]
+    );
+    const wager = wagerResult.rows[0];
+    if (!wager) throw new Error('Casino wager could not be created.');
+
+    await client.query(
+      `UPDATE users
+       SET promo_balance = promo_balance - $2,
+           withdrawable_balance = withdrawable_balance - $3,
+           updated_at = NOW()
+       WHERE firebase_uid = $1`,
+      [user.firebase_uid, split.promo.toString(), split.withdrawable.toString()]
+    );
+    await client.query(
+      `INSERT INTO ledger_entries
+        (user_id, casino_wager_id, entry_type, promo_delta, withdrawable_delta, idempotency_key)
+       VALUES ($1, $2, 'CASINO_STAKE', $3, $4, $5)`,
+      [
+        input.userId,
+        wager.wager_id,
+        (-split.promo).toString(),
+        (-split.withdrawable).toString(),
+        `casino:stake:${wager.wager_id}`
+      ]
+    );
+
+    let promoCredit = 0n;
+    let withdrawableCredit = 0n;
+    if (outcome.won) {
+      promoCredit = split.promo;
+      withdrawableCredit = split.withdrawable + payout - stake;
+      await client.query(
+        `UPDATE users
+         SET promo_balance = promo_balance + $2,
+             withdrawable_balance = withdrawable_balance + $3,
+             updated_at = NOW()
+         WHERE firebase_uid = $1`,
+        [input.userId, promoCredit.toString(), withdrawableCredit.toString()]
+      );
+    }
+    await client.query(
+      `INSERT INTO ledger_entries
+        (user_id, casino_wager_id, entry_type, promo_delta, withdrawable_delta, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        input.userId,
+        wager.wager_id,
+        outcome.won ? 'CASINO_WIN' : 'CASINO_LOSS',
+        promoCredit.toString(),
+        withdrawableCredit.toString(),
+        `casino:settlement:${wager.wager_id}`
+      ]
+    );
+    await client.query(
+      `UPDATE casino_game_rounds SET status = 'SETTLED', settled_at = NOW()
+       WHERE round_id = $1`,
+      [round.round_id]
+    );
+    return casinoGameWagerResponse(wager, idempotencyKey);
   });
 }

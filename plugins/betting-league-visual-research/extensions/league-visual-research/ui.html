@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>League Display Research</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/client.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="intro">
+        <p class="eyebrow">Sportsbook UI research</p>
+        <h1>League display comparison</h1>
+        <p class="lede">Open each reference in a separate tab, inspect its sports and competition navigation, and capture what could inform your own league experience.</p>
+        <p class="caveat">Layouts and available competitions can vary by region, device, and sign-in state. Treat each site as a reference to inspect, not as a verified feature list. Notes last for this open canvas instance; export them before closing it.</p>
+      </header>
+
+      <section class="guide" aria-labelledby="guide-title">
+        <h2 id="guide-title">What to look for</h2>
+        <ul class="prompt-list">
+          <li><strong>Hierarchy</strong><span>How sports, countries, and leagues are grouped or expanded.</span></li>
+          <li><strong>Discovery</strong><span>Search, favorites, pinned competitions, and shortcuts.</span></li>
+          <li><strong>Match state</strong><span>How live, upcoming, and in-play matches are distinguished.</span></li>
+          <li><strong>Density</strong><span>How fixtures, kickoff times, scores, and markets fit together.</span></li>
+          <li><strong>Small screens</strong><span>Whether navigation stays clear and usable on mobile.</span></li>
+        </ul>
+      </section>
+
+      <section class="references" aria-label="Reference sportsbooks">
+        <article class="site-card" data-site="MSport">
+          <div class="card-heading">
+            <div>
+              <p class="eyebrow">Reference 01</p>
+              <h2>MSport</h2>
+            </div>
+            <a class="site-link" href="https://www.msport.com/" target="_blank" rel="noopener noreferrer">Open MSport <span aria-hidden="true">↗</span></a>
+          </div>
+          <fieldset>
+            <legend>Inspect these areas</legend>
+            <label><input type="checkbox" value="League hierarchy"> League hierarchy</label>
+            <label><input type="checkbox" value="Live and upcoming states"> Live and upcoming states</label>
+            <label><input type="checkbox" value="Odds and market density"> Odds and market density</label>
+            <label><input type="checkbox" value="Mobile navigation"> Mobile navigation</label>
+          </fieldset>
+          <label class="notes-label" for="notes-msport">Observations</label>
+          <textarea id="notes-msport" rows="4" placeholder="Note what stands out, what feels clear, and what you would adapt."></textarea>
+        </article>
+
+        <article class="site-card" data-site="SportyBet">
+          <div class="card-heading">
+            <div>
+              <p class="eyebrow">Reference 02</p>
+              <h2>SportyBet</h2>
+            </div>
+            <a class="site-link" href="https://www.sportybet.com/" target="_blank" rel="noopener noreferrer">Open SportyBet <span aria-hidden="true">↗</span></a>
+          </div>
+          <fieldset>
+            <legend>Inspect these areas</legend>
+            <label><input type="checkbox" value="League hierarchy"> League hierarchy</label>
+            <label><input type="checkbox" value="Live and upcoming states"> Live and upcoming states</label>
+            <label><input type="checkbox" value="Odds and market density"> Odds and market density</label>
+            <label><input type="checkbox" value="Mobile navigation"> Mobile navigation</label>
+          </fieldset>
+          <label class="notes-label" for="notes-sportybet">Observations</label>
+          <textarea id="notes-sportybet" rows="4" placeholder="Note what stands out, what feels clear, and what you would adapt."></textarea>
+        </article>
+
+        <article class="site-card" data-site="Betway">
+          <div class="card-heading">
+            <div>
+              <p class="eyebrow">Reference 03</p>
+              <h2>Betway</h2>
+            </div>
+            <a class="site-link" href="https://www.betway.com/" target="_blank" rel="noopener noreferrer">Open Betway <span aria-hidden="true">↗</span></a>
+          </div>
+          <fieldset>
+            <legend>Inspect these areas</legend>
+            <label><input type="checkbox" value="League hierarchy"> League hierarchy</label>
+            <label><input type="checkbox" value="Live and upcoming states"> Live and upcoming states</label>
+            <label><input type="checkbox" value="Odds and market density"> Odds and market density</label>
+            <label><input type="checkbox" value="Mobile navigation"> Mobile navigation</label>
+          </fieldset>
+          <label class="notes-label" for="notes-betway">Observations</label>
+          <textarea id="notes-betway" rows="4" placeholder="Note what stands out, what feels clear, and what you would adapt."></textarea>
+        </article>
+      </section>
+
+      <footer class="toolbar">
+        <button id="export" type="button">Export comparison notes</button>
+        <button id="clear" class="secondary" type="button">Clear notes</button>
+        <p id="status" role="status" aria-live="polite"></p>
+      </footer>
+    </main>
+  </body>
+</html>
