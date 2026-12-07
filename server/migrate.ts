@@ -43,7 +43,8 @@ async function main(): Promise<void> {
       '014_admin_withdrawal_pwa',
       '015_aviator_bet_queue',
       '016_vfs_on_demand_matches',
-      '017_normalized_sports_feed'
+      '017_normalized_sports_feed',
+      '018_sports_accumulators'
     ]) {
       const applied = await client.query(
         'SELECT 1 FROM schema_migrations WHERE version = $1',

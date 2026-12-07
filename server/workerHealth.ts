@@ -7,7 +7,13 @@ export const monitoredWorkers = [
 ] as const;
 
 export type MonitoredWorker = typeof monitoredWorkers[number];
-export type WorkerState = 'STARTING' | 'HEALTHY' | 'DEGRADED' | 'DISABLED' | 'STOPPED';
+export type WorkerState =
+  | 'STARTING'
+  | 'STANDBY'
+  | 'HEALTHY'
+  | 'DEGRADED'
+  | 'DISABLED'
+  | 'STOPPED';
 
 export interface WorkerHealthRecord {
   name: MonitoredWorker;
@@ -67,6 +73,14 @@ export class WorkerHealthRegistry {
 
   heartbeat(name: MonitoredWorker): void {
     this.record(name).lastHeartbeatAt = new Date();
+  }
+
+  standby(name: MonitoredWorker): void {
+    const record = this.record(name);
+    const now = new Date();
+    record.state = 'STANDBY';
+    record.startedAt ??= now;
+    record.lastHeartbeatAt = now;
   }
 
   failure(name: MonitoredWorker, error: unknown): void {

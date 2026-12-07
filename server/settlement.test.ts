@@ -10,6 +10,7 @@ import {
   multiplierForElapsedMs,
   parseUnits,
   placeAviatorWager,
+  placeFootballAccumulator,
   settleFootballFixture,
   validateIdempotencyKey
 } from './settlement.js';
@@ -320,6 +321,37 @@ test('football feed requests the correct league and persists fixtures with all t
   assert.ok(statements.includes('COMMIT'));
 });
 
+test('football feed returns zero when fixtures have no priced markets', async () => {
+  const statements: string[] = [];
+  const client = {
+    async query(sql: string) {
+      statements.push(sql);
+      if (sql.includes('INSERT INTO visual_football_fixtures')) {
+        return { rows: [{ fixture_id: 'fixture-without-odds' }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+  const synced = await syncFootballLeague(
+    pool,
+    supportedLeagues[0],
+    'test-key-not-real',
+    async () => new Response(JSON.stringify([{
+      id: 'feed-event-without-odds',
+      home_team: 'Home FC',
+      away_team: 'Away FC',
+      commence_time: '2026-11-25T18:00:00Z',
+      bookmakers: []
+    }]), { status: 200 })
+  );
+
+  assert.equal(synced, 0);
+  assert.ok(statements.some((sql) => sql.includes('INSERT INTO visual_football_fixtures')));
+  assert.ok(statements.includes('COMMIT'));
+});
+
 test('football feed rejects non-provider or non-HTTPS API base URLs', async () => {
   const previous = process.env.ODDS_API_BASE_URL;
   process.env.ODDS_API_BASE_URL = 'http://example.test/v4';
@@ -334,6 +366,182 @@ test('football feed rejects non-provider or non-HTTPS API base URLs', async () =
     else process.env.ODDS_API_BASE_URL = previous;
     await pool.end();
   }
+});
+
+test('sports accumulator accepts 50 distinct fixtures and stores one leg per event', async () => {
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  const selections = Array.from({ length: 50 }, (_, index) => {
+    const suffix = String(index + 1).padStart(12, '0');
+    return {
+      fixtureId: `00000000-0000-4000-8000-${suffix}`,
+      marketId: `10000000-0000-4000-8000-${suffix}`
+    };
+  });
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('FROM wagers WHERE user_id = $1 AND idempotency_key = $2')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('FROM visual_football_fixtures f')) {
+        return {
+          rows: selections.map(({ fixtureId, marketId }) => ({
+            fixture_id: fixtureId,
+            fixture_status: 'SCHEDULED',
+            market_id: marketId,
+            selection_key: 'HOME',
+            odds_x10000: '11000',
+            market_status: 'OPEN',
+            odds_fresh: true
+          })),
+          rowCount: selections.length
+        };
+      }
+      if (sql.includes('FROM users WHERE firebase_uid = $1 FOR UPDATE')) {
+        return {
+          rows: [{
+            firebase_uid: 'user-sports',
+            email: 'sports@example.test',
+            promo_balance: '1000000',
+            withdrawable_balance: '0'
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('INSERT INTO wagers')) {
+        return {
+          rows: [{
+            wager_id: 'sports-accumulator-1',
+            user_id: 'user-sports',
+            wager_type: 'SPORTS_ACCUMULATOR',
+            fixture_id: null,
+            market_id: null,
+            round_id: null,
+            vfs_round_id: null,
+            vfs_market_id: null,
+            selection_key: 'SPORTS_ACCUMULATOR',
+            stake_units: '100000',
+            promo_stake_units: '100000',
+            withdrawable_stake_units: '0',
+            odds_x10000: '1000000',
+            auto_cashout_x10000: null,
+            status: 'OPEN',
+            payout_units: '0',
+            request_hash: 'hash'
+          }],
+          rowCount: 1
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+
+  const wager = await placeFootballAccumulator(pool, {
+    userId: 'user-sports',
+    selections,
+    stake: '10',
+    idempotencyKey: 'sports-accumulator-50'
+  });
+
+  assert.equal(wager.type, 'SPORTS_ACCUMULATOR');
+  assert.equal(statements.filter(({ sql }) =>
+    sql.includes('INSERT INTO sports_accumulator_legs')
+  ).length, 50);
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'FOOTBALL_STAKE'
+  ));
+  await assert.rejects(
+    placeFootballAccumulator(pool, {
+      userId: 'user-sports',
+      selections: [...selections, {
+        fixtureId: '00000000-0000-4000-8000-000000000051',
+        marketId: '10000000-0000-4000-8000-000000000051'
+      }],
+      stake: '10',
+      idempotencyKey: 'sports-accumulator-51'
+    }),
+    (error: unknown) => error instanceof DomainError && error.statusCode === 400
+  );
+});
+
+test('sports accumulator settles its final winning leg and credits the combined payout atomically', async () => {
+  const statements: Array<{ sql: string; values?: unknown[] }> = [];
+  const client = {
+    async query(sql: string, values?: unknown[]) {
+      statements.push({ sql, values });
+      if (sql.includes('FROM visual_football_fixtures WHERE fixture_id = $1 FOR UPDATE')) {
+        return {
+          rows: [{
+            fixture_id: 'fixture-final',
+            status: 'SCHEDULED',
+            result_selection: null,
+            home_score: null,
+            away_score: null,
+            settlement_idempotency_key: null,
+            settlement_request_hash: null
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('WHERE w.fixture_id = $1 AND w.wager_type =')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('FROM sports_accumulator_legs a')) {
+        return {
+          rows: [{
+            wager_id: 'sports-accumulator-1',
+            user_id: 'user-sports',
+            stake_units: '100000',
+            promo_stake_units: '50000',
+            withdrawable_stake_units: '50000',
+            leg_id: 'leg-final',
+            leg_status: 'OPEN',
+            selection_key: 'HOME',
+            leg_odds_x10000: '15000',
+            market_key: 'MATCH_RESULT',
+            line_x10000: null,
+            team_key: null
+          }],
+          rowCount: 1
+        };
+      }
+      if (sql.includes('COUNT(*) FILTER (WHERE status =')) {
+        return { rows: [{ pending_legs: 0, winning_legs: 2 }], rowCount: 1 };
+      }
+      if (sql.includes('SELECT odds_x10000 FROM sports_accumulator_legs')) {
+        return {
+          rows: [{ odds_x10000: '20000' }, { odds_x10000: '15000' }],
+          rowCount: 2
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+    release() {}
+  };
+  const pool = { connect: async () => client } as unknown as Pool;
+
+  const result = await settleFootballFixture(pool, {
+    fixtureId: 'fixture-final',
+    homeGoals: 2,
+    awayGoals: 1,
+    adminUid: 'admin-1',
+    idempotencyKey: 'settle-sports-final'
+  });
+
+  assert.equal(result.settledWagers, 1);
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('UPDATE wagers SET status = $2, payout_units = $3') &&
+    values?.[1] === 'WON' && values?.[2] === '300000'
+  ));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('UPDATE users SET promo_balance = promo_balance + $2') &&
+    values?.[1] === '50000' && values?.[2] === '250000'
+  ));
+  assert.ok(statements.some(({ sql, values }) =>
+    sql.includes('INSERT INTO ledger_entries') && values?.[2] === 'FOOTBALL_WIN'
+  ));
 });
 
 test('withdrawal validation enforces the minimum and canonical Solana public-key length', () => {

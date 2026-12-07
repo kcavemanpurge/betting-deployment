@@ -30,7 +30,7 @@ interface UserRow extends QueryResultRow {
 interface WagerRow extends QueryResultRow {
   wager_id: string;
   user_id: string;
-  wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR';
+  wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR' | 'SPORTS_ACCUMULATOR';
   fixture_id: string | null;
   market_id: string | null;
   vfs_market_id?: string | null;
@@ -246,7 +246,7 @@ async function debitStake(
   user: UserRow,
   stake: bigint,
   wagerId: string,
-  wagerType: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR'
+  wagerType: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR' | 'SPORTS_ACCUMULATOR'
 ): Promise<{ promo: bigint; withdrawable: bigint }> {
   const split = splitStake(stake, user);
   await client.query(
@@ -260,7 +260,7 @@ async function debitStake(
   await insertLedger(client, {
     userId: user.firebase_uid,
     wagerId,
-    type: wagerType === 'FOOTBALL'
+    type: wagerType === 'FOOTBALL' || wagerType === 'SPORTS_ACCUMULATOR'
       ? 'FOOTBALL_STAKE'
       : wagerType === 'AVIATOR' ? 'AVIATOR_STAKE' : 'VFS_STAKE',
     promoDelta: -split.promo,
@@ -346,6 +346,124 @@ export async function placeFootballWager(
     const wager = wagerResult.rows[0];
     if (!wager) throw new Error('Football wager could not be created.');
     await debitStake(client, user, stake, wager.wager_id, 'FOOTBALL');
+    return wagerResponse(wager);
+  });
+}
+
+export async function placeFootballAccumulator(
+  pool: Pool,
+  input: {
+    userId: string;
+    selections: Array<{ fixtureId: string; marketId: string }>;
+    stake: string;
+    idempotencyKey: string;
+  }
+): Promise<Record<string, string | null>> {
+  const stake = parseUnits(input.stake);
+  if (stake <= 0n || stake > MAX_STAKE_UNITS) {
+    throw new DomainError('Stake is outside the allowed range.', 400);
+  }
+  if (input.selections.length < 2 || input.selections.length > 50 ||
+      new Set(input.selections.map(({ fixtureId }) => fixtureId)).size !== input.selections.length ||
+      new Set(input.selections.map(({ marketId }) => marketId)).size !== input.selections.length) {
+    throw new DomainError('An accumulator needs 2 to 50 different events and selections.', 400);
+  }
+  const request = {
+    type: 'SPORTS_ACCUMULATOR',
+    selections: input.selections,
+    stake: input.stake
+  };
+  const requestHash = hashRequest(request);
+  const idempotencyKey = validateIdempotencyKey(input.idempotencyKey);
+
+  return inTransaction(pool, async (client) => {
+    const prior = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
+    if (prior) return wagerResponse(prior);
+
+    const fixtures = input.selections.map(({ fixtureId }) => fixtureId);
+    const markets = input.selections.map(({ marketId }) => marketId);
+    const marketResult = await client.query<{
+      fixture_id: string;
+      fixture_status: string;
+      market_id: string;
+      selection_key: string;
+      odds_x10000: string;
+      market_status: string;
+      odds_fresh: boolean;
+    }>(
+      `SELECT f.fixture_id, f.status AS fixture_status,
+              m.market_id, m.selection_key, m.odds_x10000,
+              m.status AS market_status,
+              m.updated_at >= NOW() - INTERVAL '15 minutes' AS odds_fresh
+       FROM visual_football_fixtures f
+       JOIN football_markets m ON m.fixture_id = f.fixture_id
+       WHERE f.fixture_id = ANY($1::UUID[]) AND m.market_id = ANY($2::UUID[])
+       ORDER BY f.fixture_id, m.market_id
+       FOR UPDATE OF f, m`,
+      [fixtures, markets]
+    );
+    const marketById = new Map(marketResult.rows.map((market) => [market.market_id, market]));
+    if (marketById.size !== input.selections.length) {
+      throw new DomainError('One or more sports selections could not be found.', 404);
+    }
+
+    let combinedOdds = MONEY_SCALE;
+    const selectedMarkets = input.selections.map(({ fixtureId, marketId }) => {
+      const market = marketById.get(marketId);
+      if (!market || market.fixture_id !== fixtureId) {
+        throw new DomainError('A sports selection does not match its event.', 400);
+      }
+      if (!market.odds_fresh || market.market_status !== 'OPEN' ||
+          !['SCHEDULED', 'LIVE'].includes(market.fixture_status)) {
+        throw new DomainError('One or more accumulator events have closed betting.', 409);
+      }
+      combinedOdds = combinedOdds * BigInt(market.odds_x10000) / MONEY_SCALE;
+      if (combinedOdds > 100_000_000n) {
+        throw new DomainError('Combined accumulator odds cannot exceed 10,000.0000.', 400);
+      }
+      return market;
+    });
+
+    const user = await lockUser(client, input.userId);
+    const rechecked = await findExistingWager(client, input.userId, idempotencyKey, requestHash);
+    if (rechecked) return wagerResponse(rechecked);
+    const split = splitStake(stake, user);
+    const wagerResult = await client.query<WagerRow>(
+      `INSERT INTO wagers
+        (user_id, wager_type, selection_key, stake_units, promo_stake_units,
+         withdrawable_stake_units, odds_x10000, idempotency_key, request_hash)
+       VALUES ($1, 'SPORTS_ACCUMULATOR', 'SPORTS_ACCUMULATOR', $2, $3, $4, $5, $6, $7)
+       RETURNING wager_id, user_id, wager_type, fixture_id, market_id, round_id, vfs_round_id,
+                 vfs_market_id, selection_key, stake_units, promo_stake_units,
+                 withdrawable_stake_units, odds_x10000, auto_cashout_x10000,
+                 settled_multiplier_x10000, status, payout_units, request_hash`,
+      [
+        input.userId,
+        stake.toString(),
+        split.promo.toString(),
+        split.withdrawable.toString(),
+        combinedOdds.toString(),
+        idempotencyKey,
+        requestHash
+      ]
+    );
+    const wager = wagerResult.rows[0];
+    if (!wager) throw new Error('Sports accumulator could not be created.');
+    await debitStake(client, user, stake, wager.wager_id, 'SPORTS_ACCUMULATOR');
+    for (const market of selectedMarkets) {
+      await client.query(
+        `INSERT INTO sports_accumulator_legs
+          (wager_id, fixture_id, market_id, selection_key, odds_x10000)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          wager.wager_id,
+          market.fixture_id,
+          market.market_id,
+          market.selection_key,
+          market.odds_x10000
+        ]
+      );
+    }
     return wagerResponse(wager);
   });
 }
@@ -458,10 +576,10 @@ export async function placeVirtualFootballAccumulator(
   if (stake <= 0n || stake > MAX_STAKE_UNITS) {
     throw new DomainError('Stake is outside the allowed range.', 400);
   }
-  if (input.selections.length < 2 || input.selections.length > 10 ||
+  if (input.selections.length < 2 || input.selections.length > 50 ||
       new Set(input.selections.map(({ roundId }) => roundId)).size !== input.selections.length ||
       new Set(input.selections.map(({ marketId }) => marketId)).size !== input.selections.length) {
-    throw new DomainError('An accumulator needs 2 to 10 different matches and selections.', 400);
+    throw new DomainError('An accumulator needs 2 to 50 different matches and selections.', 400);
   }
   const request = {
     type: 'VFS_ACCUMULATOR',
@@ -695,10 +813,112 @@ export async function settleFootballFixture(
       });
     }
 
+    const accumulatorLegs = await client.query<WagerRow & {
+      leg_id: string;
+      leg_status: string;
+      leg_odds_x10000: string;
+      market_key: string;
+      line_x10000: string | null;
+      team_key: string | null;
+    }>(
+      `SELECT w.wager_id, w.user_id, w.stake_units, w.promo_stake_units,
+              w.withdrawable_stake_units, a.leg_id, a.status AS leg_status,
+              a.selection_key, a.odds_x10000 AS leg_odds_x10000,
+              m.market_key, m.line_x10000, m.team_key
+       FROM sports_accumulator_legs a
+       JOIN wagers w ON w.wager_id = a.wager_id
+       JOIN football_markets m ON m.market_id = a.market_id
+       WHERE a.fixture_id = $1 AND a.status = 'OPEN'
+         AND w.wager_type = 'SPORTS_ACCUMULATOR' AND w.status = 'OPEN'
+       ORDER BY w.wager_id, a.leg_id
+       FOR UPDATE OF w, a`,
+      [input.fixtureId]
+    );
+    const accumulatorIds = new Set<string>();
+    for (const leg of accumulatorLegs.rows) {
+      accumulatorIds.add(leg.wager_id);
+      const outcome = resolveMarketOutcome(
+        leg.market_key,
+        leg.selection_key ?? '',
+        leg.line_x10000 === null ? null : BigInt(leg.line_x10000),
+        leg.team_key,
+        input.homeGoals,
+        input.awayGoals
+      );
+      await client.query(
+        `UPDATE sports_accumulator_legs SET status = $2, settled_at = NOW()
+         WHERE leg_id = $1`,
+        [leg.leg_id, outcome]
+      );
+
+      if (outcome === 'LOST') {
+        await client.query(
+          `UPDATE wagers SET status = 'LOST', payout_units = 0, settled_at = NOW()
+           WHERE wager_id = $1 AND status = 'OPEN'`,
+          [leg.wager_id]
+        );
+        await insertLedger(client, {
+          userId: leg.user_id,
+          wagerId: leg.wager_id,
+          type: 'FOOTBALL_LOSS',
+          promoDelta: 0n,
+          withdrawableDelta: 0n,
+          idempotencyKey: `football:accumulator:settlement:${leg.wager_id}`
+        });
+        continue;
+      }
+
+      const stateResult = await client.query<{
+        pending_legs: number;
+        winning_legs: number;
+      }>(
+        `SELECT COUNT(*) FILTER (WHERE status = 'OPEN')::INTEGER AS pending_legs,
+                COUNT(*) FILTER (WHERE status = 'WON')::INTEGER AS winning_legs
+         FROM sports_accumulator_legs WHERE wager_id = $1`,
+        [leg.wager_id]
+      );
+      const state = stateResult.rows[0];
+      if (!state || state.pending_legs > 0) continue;
+
+      const winningLegs = await client.query<{ odds_x10000: string }>(
+        `SELECT odds_x10000 FROM sports_accumulator_legs
+         WHERE wager_id = $1 AND status = 'WON'`,
+        [leg.wager_id]
+      );
+      let finalOdds = MONEY_SCALE;
+      for (const winningLeg of winningLegs.rows) {
+        finalOdds = finalOdds * BigInt(winningLeg.odds_x10000) / MONEY_SCALE;
+      }
+      const stake = BigInt(leg.stake_units);
+      const payout = state.winning_legs === 0 ? stake : calculatePayout(stake, finalOdds);
+      const promoCredit = BigInt(leg.promo_stake_units);
+      const withdrawableCredit = BigInt(leg.withdrawable_stake_units) + payout - stake;
+      await client.query(
+        `UPDATE users SET promo_balance = promo_balance + $2,
+             withdrawable_balance = withdrawable_balance + $3, updated_at = NOW()
+         WHERE firebase_uid = $1`,
+        [leg.user_id, promoCredit.toString(), withdrawableCredit.toString()]
+      );
+      const wagerOutcome = state.winning_legs === 0 ? 'PUSHED' : 'WON';
+      await client.query(
+        `UPDATE wagers SET status = $2, payout_units = $3, settled_at = NOW()
+         WHERE wager_id = $1 AND status = 'OPEN'`,
+        [leg.wager_id, wagerOutcome, payout.toString()]
+      );
+      await insertLedger(client, {
+        userId: leg.user_id,
+        wagerId: leg.wager_id,
+        type: wagerOutcome === 'WON' ? 'FOOTBALL_WIN' : 'FOOTBALL_PUSH',
+        promoDelta: promoCredit,
+        withdrawableDelta: withdrawableCredit,
+        idempotencyKey: `football:accumulator:settlement:${leg.wager_id}`
+      });
+    }
+
     return {
       fixtureId: fixture.fixture_id,
       status: 'SETTLED',
-      settledWagers: wagersResult.rowCount ?? wagersResult.rows.length
+      settledWagers: (wagersResult.rowCount ?? wagersResult.rows.length) + accumulatorIds.size
     };
   });
 }

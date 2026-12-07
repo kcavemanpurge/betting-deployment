@@ -37,6 +37,8 @@ const scoreEventSchema = z.object({
 });
 const scoreEventListSchema = z.array(scoreEventSchema);
 const defaultApiBaseUrl = 'https://api.the-odds-api.com/v4';
+const footballFeedLockId = '742906183615238417';
+const feedLockRetryMs = 15_000;
 export const supportedLeagues = [
   { key: 'soccer_epl', name: 'Premier League', sport: 'Soccer', regions: 'eu,uk' },
   { key: 'soccer_spain_la_liga', name: 'La Liga', sport: 'Soccer', regions: 'eu,uk' },
@@ -593,7 +595,7 @@ export async function syncFootballLeague(
     .map((event) => normalizeFootballEvent(event, league.name, league.sport))
     .filter((event): event is NormalizedFootballEvent => event !== null);
   await saveEvents(pool, events);
-  return events.length;
+  return events.filter((event) => event.markets.length > 0).length;
 }
 
 export async function syncSportmonksUpcoming(
@@ -653,6 +655,54 @@ function resultsSyncIntervalMs(): number {
   return value;
 }
 
+function feedErrorCode(error: unknown): string {
+  if (!(error instanceof Error)) return 'UNKNOWN';
+  const status = error.message.match(/\bHTTP (\d{3})\b/);
+  if (status) return `HTTP_${status[1]}`;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'TIMEOUT';
+  if (error.name === 'TypeError') return 'NETWORK_ERROR';
+  return error.name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'ERROR';
+}
+
+async function acquireFootballFeedLock(pool: Pool): Promise<PoolClient | null> {
+  const client = await pool.connect();
+  try {
+    const result = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock($1::bigint) AS locked',
+      [footballFeedLockId]
+    );
+    if (result.rows[0]?.locked !== true) {
+      client.release();
+      return null;
+    }
+    return client;
+  } catch (error) {
+    client.release();
+    throw error;
+  }
+}
+
+async function releaseFootballFeedLock(client: PoolClient): Promise<void> {
+  try {
+    await client.query('SELECT pg_advisory_unlock($1::bigint)', [footballFeedLockId]);
+  } finally {
+    client.release();
+  }
+}
+
+function waitForFeed(signal: AbortSignal | undefined, milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, milliseconds);
+    signal?.addEventListener('abort', done, { once: true });
+    if (signal?.aborted) done();
+  });
+}
+
 export async function runFootballFeedLoop(pool: Pool, signal?: AbortSignal): Promise<void> {
   const apiKey = process.env.ODDS_API_KEY?.trim() ?? '';
   const sportmonksToken = process.env.SPORTMONKS_API_TOKEN?.trim();
@@ -665,71 +715,98 @@ export async function runFootballFeedLoop(pool: Pool, signal?: AbortSignal): Pro
   const intervalMs = syncIntervalMs();
   const resultsIntervalMs = resultsSyncIntervalMs();
   let lastResultsSyncAt = 0;
-  workerHealth.start('sports-feed');
-  if (apiKey) workerHealth.start('sports-results');
-  else workerHealth.disabled('sports-results');
 
   while (!signal?.aborted) {
-    const scoresSyncDue = Boolean(apiKey) && Date.now() - lastResultsSyncAt >= resultsIntervalMs;
-    let scoresSyncComplete = true;
-    let feedError: unknown = null;
-    let resultsError: unknown = null;
-    let oddsApiCount = 0;
-    let oddsApiFailed = false;
-    if (apiKey) {
-      for (const league of supportedLeagues) {
-        if (signal?.aborted) break;
-        try {
-          const count = await syncFootballLeague(pool, league, apiKey);
-          oddsApiCount += count;
-          console.info(`[FOOTBALL FEED] Synced ${count} ${league.name} events.`);
-        } catch (error) {
-          oddsApiFailed = true;
-          feedError = error;
-          console.error(`[FOOTBALL FEED] Sync failed for ${league.name}; fallback will be tried.`);
-        }
-        if (scoresSyncDue) {
-          try {
-            const count = await syncFootballScores(pool, league, apiKey);
-            console.info(`[FOOTBALL FEED] Saved ${count} ${league.name} score snapshots.`);
-          } catch (error) {
-            scoresSyncComplete = false;
-            resultsError = error;
-            console.error(`[FOOTBALL FEED] Score sync failed for ${league.name}; it will retry.`);
+    let lockClient: PoolClient | null = null;
+    try {
+      lockClient = await acquireFootballFeedLock(pool);
+      if (!lockClient) {
+        workerHealth.standby('sports-feed');
+        if (apiKey) workerHealth.standby('sports-results');
+        await waitForFeed(signal, feedLockRetryMs);
+        continue;
+      }
+
+      workerHealth.start('sports-feed');
+      if (apiKey) workerHealth.start('sports-results');
+      else workerHealth.disabled('sports-results');
+
+      while (!signal?.aborted) {
+        const scoresSyncDue = Boolean(apiKey) && Date.now() - lastResultsSyncAt >= resultsIntervalMs;
+        let scoresSyncComplete = true;
+        let feedError: unknown = null;
+        let resultsError: unknown = null;
+        let soccerOddsCount = 0;
+        let soccerOddsFailed = false;
+        if (apiKey) {
+          for (const league of supportedLeagues) {
+            if (signal?.aborted) break;
+            try {
+              const count = await syncFootballLeague(pool, league, apiKey);
+              if (league.sport === 'Soccer') soccerOddsCount += count;
+              console.info(`[FOOTBALL FEED] Synced ${count} priced ${league.name} events.`);
+            } catch (error) {
+              if (league.sport === 'Soccer') soccerOddsFailed = true;
+              feedError = error;
+              console.error(
+                `[FOOTBALL FEED] Odds API failed for ${league.name} (${feedErrorCode(error)}); fallback will be tried.`
+              );
+            }
+            if (scoresSyncDue) {
+              try {
+                const count = await syncFootballScores(pool, league, apiKey);
+                console.info(`[FOOTBALL FEED] Saved ${count} ${league.name} score snapshots.`);
+              } catch (error) {
+                scoresSyncComplete = false;
+                resultsError = error;
+                console.error(
+                  `[FOOTBALL FEED] Score sync failed for ${league.name} (${feedErrorCode(error)}); it will retry.`
+                );
+              }
+            }
           }
         }
+
+        if (sportmonksToken && (!soccerOddsCount || soccerOddsFailed)) {
+          try {
+            const count = await syncSportmonksUpcoming(pool);
+            console.info(`[FOOTBALL FEED] Synced ${count} upcoming soccer events from Sportmonks.`);
+          } catch (error) {
+            feedError = error;
+            console.error(
+              `[FOOTBALL FEED] Sportmonks fallback failed (${feedErrorCode(error)}); it will retry next cycle.`
+            );
+          }
+        }
+
+        if (feedError) workerHealth.failure('sports-feed', feedError);
+        else workerHealth.success('sports-feed');
+        if (apiKey) workerHealth.heartbeat('sports-results');
+        if (scoresSyncDue) {
+          if (resultsError || !scoresSyncComplete) {
+            workerHealth.failure('sports-results', resultsError);
+          } else {
+            workerHealth.success('sports-results');
+          }
+          lastResultsSyncAt = Date.now();
+        }
+        await waitForFeed(signal, intervalMs);
+      }
+    } catch (error) {
+      workerHealth.failure('sports-feed', error);
+      if (apiKey) workerHealth.failure('sports-results', error);
+      console.error(`[FOOTBALL FEED] Worker cycle failed (${feedErrorCode(error)}).`);
+      await waitForFeed(signal, feedLockRetryMs);
+    } finally {
+      if (lockClient) {
+        try {
+          await releaseFootballFeedLock(lockClient);
+        } catch (error) {
+          workerHealth.failure('sports-feed', error);
+          console.error(`[FOOTBALL FEED] Could not release worker lock (${feedErrorCode(error)}).`);
+        }
       }
     }
-    if (sportmonksToken && (!oddsApiCount || oddsApiFailed)) {
-      try {
-        const count = await syncSportmonksUpcoming(pool);
-        console.info(`[FOOTBALL FEED] Synced ${count} upcoming soccer events from Sportmonks.`);
-      } catch (error) {
-        feedError = error;
-        console.error('[FOOTBALL FEED] Sportmonks fallback failed; it will retry next cycle.');
-      }
-    }
-    if (feedError) workerHealth.failure('sports-feed', feedError);
-    else workerHealth.success('sports-feed');
-    if (apiKey) workerHealth.heartbeat('sports-results');
-    if (scoresSyncDue) {
-      if (resultsError || !scoresSyncComplete) {
-        workerHealth.failure('sports-results', resultsError);
-      } else {
-        workerHealth.success('sports-results');
-      }
-    }
-    if (scoresSyncDue && scoresSyncComplete) lastResultsSyncAt = Date.now();
-    await new Promise<void>((resolve) => {
-      const done = (): void => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', done);
-        resolve();
-      };
-      const timer = setTimeout(done, intervalMs);
-      signal?.addEventListener('abort', done, { once: true });
-      if (signal?.aborted) done();
-    });
   }
   workerHealth.stop('sports-feed');
   if (apiKey) workerHealth.stop('sports-results');

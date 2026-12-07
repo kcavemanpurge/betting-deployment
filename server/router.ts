@@ -13,6 +13,7 @@ import {
   formatUnits,
   parseUnits,
   placeAviatorWager,
+  placeFootballAccumulator,
   placeFootballWager,
   placeVirtualFootballAccumulator,
   placeVirtualFootballWager,
@@ -105,7 +106,14 @@ const virtualFootballAccumulatorSchema = z.object({
   selections: z.array(z.object({
     roundId: z.string().uuid(),
     marketId: z.string().uuid()
-  }).strict()).min(2).max(10),
+  }).strict()).min(2).max(50),
+  stake: z.string().max(32)
+}).strict();
+const footballAccumulatorSchema = z.object({
+  selections: z.array(z.object({
+    fixtureId: z.string().uuid(),
+    marketId: z.string().uuid()
+  }).strict()).min(2).max(50),
   stake: z.string().max(32)
 }).strict();
 const onDemandMatchSchema = z.object({
@@ -968,7 +976,7 @@ export function createApiRouter(
       if (!typeResult.success) throw new DomainError('Choose a valid wager history type.', 400);
       const result = await pool.query<{
         wager_id: string;
-        wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR';
+        wager_type: 'FOOTBALL' | 'AVIATOR' | 'VFS' | 'ACCUMULATOR' | 'SPORTS_ACCUMULATOR';
         status: string;
         selection_key: string | null;
         stake_units: string;
@@ -1016,15 +1024,25 @@ export function createApiRouter(
          LEFT JOIN vfs_markets vm ON vm.vfs_market_id = w.vfs_market_id
          LEFT JOIN football_leagues_2627 l ON l.league_code = vr.league_code
          LEFT JOIN LATERAL (
-           SELECT STRING_AGG(vr_leg.home_team || ' vs ' || vr_leg.away_team, ', '
-                             ORDER BY vr_leg.betting_closes_at) AS leg_summary
-           FROM vfs_accumulator_legs leg
-           JOIN vfs_rounds vr_leg ON vr_leg.round_id = leg.vfs_round_id
-           WHERE leg.wager_id = w.wager_id
-         ) accumulator ON w.wager_type = 'ACCUMULATOR'
+           SELECT STRING_AGG(leg_summary.home_team || ' vs ' || leg_summary.away_team, ', '
+                             ORDER BY leg_summary.event_time) AS leg_summary
+           FROM (
+             SELECT vr_leg.home_team, vr_leg.away_team,
+                    vr_leg.betting_closes_at AS event_time
+             FROM vfs_accumulator_legs leg
+             JOIN vfs_rounds vr_leg ON vr_leg.round_id = leg.vfs_round_id
+             WHERE leg.wager_id = w.wager_id
+             UNION ALL
+             SELECT fixture.home_team, fixture.away_team, fixture.starts_at AS event_time
+             FROM sports_accumulator_legs leg
+             JOIN visual_football_fixtures fixture ON fixture.fixture_id = leg.fixture_id
+             WHERE leg.wager_id = w.wager_id
+           ) leg_summary
+         ) accumulator ON w.wager_type IN ('ACCUMULATOR', 'SPORTS_ACCUMULATOR')
          WHERE w.user_id = $1
            AND ($2::TEXT IS NULL OR w.wager_type = $2
-                OR ($2 = 'VFS' AND w.wager_type = 'ACCUMULATOR'))
+                OR ($2 = 'VFS' AND w.wager_type = 'ACCUMULATOR')
+                OR ($2 = 'FOOTBALL' AND w.wager_type = 'SPORTS_ACCUMULATOR'))
          ORDER BY w.placed_at DESC
          LIMIT 50`,
         [identity.uid, typeResult.data ?? null]
@@ -1035,8 +1053,11 @@ export function createApiRouter(
           wager_type: wager.wager_type,
           status: wager.status,
           selection_key: wager.selection_key,
-          selection_label: wager.wager_type === 'ACCUMULATOR'
-            ? wager.accumulator_summary ?? 'Virtual football accumulator'
+          selection_label: ['ACCUMULATOR', 'SPORTS_ACCUMULATOR'].includes(wager.wager_type)
+            ? wager.accumulator_summary ??
+              (wager.wager_type === 'SPORTS_ACCUMULATOR'
+                ? 'Sports accumulator'
+                : 'Virtual football accumulator')
             : wager.market_key && wager.selection_key
             ? marketSelectionLabel(
                 wager.market_key,
@@ -1350,6 +1371,23 @@ export function createApiRouter(
         marketId: body.marketId,
         stake: body.stake,
         idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+      });
+
+      router.post('/wager/football/accumulator', authenticate(verifyToken), async (req, res, next) => {
+        try {
+          const identity = identityFrom(req);
+          const body = parseBody(footballAccumulatorSchema, req.body);
+          parseUnits(body.stake);
+          const wager = await placeFootballAccumulator(pool, {
+            userId: identity.uid,
+            selections: body.selections,
+            stake: body.stake,
+            idempotencyKey: validateIdempotencyKey(req.get('Idempotency-Key'))
+          });
+          res.status(201).json({ wager });
+        } catch (error) {
+          next(error);
+        }
       });
       res.status(201).json({ wager });
     } catch (error) {

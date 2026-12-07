@@ -19,3 +19,13 @@ test('worker health records failures without exposing error messages and recover
   assert.equal(healthy?.consecutiveFailures, 0);
   assert.equal(healthy?.lastErrorType, null);
 });
+
+test('worker health reports a live feed instance that is waiting for the advisory lock', () => {
+  const registry = new WorkerHealthRegistry();
+  registry.standby('sports-feed');
+
+  const standby = registry.snapshot().find((worker) => worker.name === 'sports-feed');
+  assert.equal(standby?.state, 'STANDBY');
+  assert.ok(standby?.startedAt);
+  assert.ok(standby?.lastHeartbeatAt);
+});

@@ -395,6 +395,25 @@ test('VFS accumulator placement validates open distinct events and debits one co
   ));
 });
 
+test('VFS accumulator rejects more than 50 distinct matches before opening a transaction', async () => {
+  const { pool, statements } = fakePool(async () => ({ rows: [], rowCount: 0 }));
+  const selections = Array.from({ length: 51 }, (_, index) => ({
+    roundId: `round-${index}`,
+    marketId: `market-${index}`
+  }));
+
+  await assert.rejects(
+    placeVirtualFootballAccumulator(pool, {
+      userId: 'user-1',
+      selections,
+      stake: '10',
+      idempotencyKey: 'too-many-vfs-legs'
+    }),
+    (error: unknown) => error instanceof DomainError && error.statusCode === 400
+  );
+  assert.equal(statements.length, 0);
+});
+
 test('VFS accumulator pays only after all legs win and returns the combined payout', async () => {
   const { pool, statements } = fakePool(async (sql) => {
     if (sql.includes('FROM wagers w') && sql.includes('vfs_round_id')) {

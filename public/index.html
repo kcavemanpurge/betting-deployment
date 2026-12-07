@@ -80,9 +80,10 @@
       <a class="nav-link" href="#market-board" data-view="markets"><span>▤</span>Market Board</a>
       <a class="nav-link" href="#all-sports" data-view="sports"><span>◎</span>All Sports</a>
       <a class="nav-link" href="#live-events" data-view="live"><span>◉</span>Live Events</a>
+      <a class="nav-link" href="#favourite-events" data-view="favorites"><span>☆</span>Favourites</a>
       <a class="nav-link" href="#virtual-football" data-view="vfs"><span>⚽</span>Virtual Football <small>VFS</small></a>
       <p class="nav-label account-nav-label">ACCOUNT</p>
-      <a class="nav-link" href="#account" data-view="account"><span>♙</span>User Profile &amp; Transactions</a>
+      <a class="nav-link" href="#account" data-view="account"><span>♙</span>My Bets &amp; Account</a>
     </aside>
 
     <main class="main-content" id="arena">
@@ -372,15 +373,24 @@
         </section>
       </section>
 
-      <section class="panel betting-flow-panel" aria-labelledby="sports-slip-title" data-view-membership="markets sports live">
+      <section class="panel event-section" id="favourite-events" aria-labelledby="favorites-title" data-view-membership="favorites">
         <div class="panel-heading">
-          <div><p class="eyebrow">SPORTS · SINGLE SELECTION</p><h2 id="sports-slip-title">Bet slip</h2></div>
+          <div><p class="eyebrow">YOUR SPORTS SHORTLIST</p><h2 id="favorites-title">Favourites</h2></div>
+          <span id="favorites-count" class="status-chip">0 EVENTS</span>
+        </div>
+        <p id="favorites-empty" class="empty-state">Tap the star on any event to keep it here.</p>
+        <div id="favorites-events" class="event-list" aria-label="Favourite sports events"></div>
+      </section>
+
+      <section class="panel betting-flow-panel" aria-labelledby="sports-slip-title" data-view-membership="markets sports live favorites">
+        <div class="panel-heading">
+          <div><p class="eyebrow">SPORTS · SINGLE OR ACCUMULATOR</p><h2 id="sports-slip-title">Bet slip</h2></div>
           <span id="slip-selection-count" class="slip-badge">0</span>
         </div>
         <p class="slip-mode" id="slip-mode">SELECT A MARKET OR MATCH</p>
         <form id="football-form" class="wager-form" hidden>
           <div id="selected-market" class="selection-summary">Choose a market to build your slip.</div>
-          <div class="slip-odds-row"><span>ODDS</span><strong id="football-odds">—</strong></div>
+          <div class="slip-odds-row"><span id="football-odds-label">ODDS</span><strong id="football-odds">—</strong></div>
           <label for="football-stake">Stake</label>
           <div class="stake-entry"><span>$</span><input id="football-stake" name="stake" inputmode="decimal" autocomplete="off" placeholder="10.00" required></div>
           <div class="stake-chips" data-stake-target="football-stake">
@@ -392,7 +402,7 @@
           <button id="football-submit" class="button button-primary place-bet" type="submit" disabled>Place wager</button>
           <p id="football-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
         </form>
-        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select one event price to get started.</small></div>
+        <div id="slip-empty" class="slip-empty"><span>＋</span><strong>Your slip is empty</strong><small>Select up to 50 distinct events to build a single or accumulator ticket.</small></div>
       </section>
 
       <section class="panel vfs-panel" id="virtual-football" aria-labelledby="vfs-title" data-view-membership="vfs">
@@ -488,7 +498,7 @@
           </div>
           <button id="vfs-place-bet" class="button button-primary vfs-place-bet" type="button" disabled>PLACE BET</button>
         </div>
-        <div id="vfs-slip-empty" class="vfs-slip-empty">Choose up to 10 distinct matches to build a VFS accumulator.</div>
+        <div id="vfs-slip-empty" class="vfs-slip-empty">Choose up to 50 distinct matches to build a VFS accumulator.</div>
         <form id="vfs-form" class="wager-form vfs-wager-form" hidden>
           <div id="vfs-selected-market" class="selection-summary">Choose a VFS outcome during the betting countdown.</div>
           <div class="slip-odds-row"><span>COMBINED ODDS</span><strong id="vfs-odds">—</strong></div>
@@ -503,7 +513,7 @@
           <button id="vfs-submit" class="button button-primary place-bet" type="submit" disabled>Place VFS wager</button>
           <p id="vfs-wager-message" class="inline-message" role="status" aria-live="polite">Sign in to place a wager.</p>
         </form>
-        <p class="small-note">Build one accumulator from upcoming matches across available leagues, with 2–10 distinct fixtures.</p>
+        <p class="small-note">Build one accumulator from upcoming matches across available leagues, with 2–50 distinct fixtures.</p>
         <div class="league-source" id="league-source" hidden>
           <div class="league-source-heading"><strong>2026/27 · <span id="vfs-table-league">Virtual League</span></strong><span>TABLE</span></div>
           <div id="league-catalog" class="league-catalog"></div>
@@ -597,8 +607,14 @@
         </details>
       </section>
     </main>
-
   </div>
+  <nav class="mobile-bottom-nav" aria-label="Quick navigation">
+    <a href="#arena" data-view="arena"><span>⌂</span>Lobby</a>
+    <a href="#all-sports" data-view="sports"><span>◎</span>Sports</a>
+    <a href="#live-events" data-view="live"><span>◉</span>Live</a>
+    <a href="#favourite-events" data-view="favorites"><span>☆</span>Saved</a>
+    <a href="#account" data-view="account"><span>♙</span>My bets</a>
+  </nav>
   <div id="ticket-win-notice" class="ticket-win-notice" role="status" aria-live="polite" hidden></div>
 
   <script src="/config.js"></script>

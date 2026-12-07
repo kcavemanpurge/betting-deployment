@@ -1092,6 +1092,8 @@ function AdminApp() {
                 {(operationsHealth.workers || []).map((worker) => {
                   const tone = worker.state === 'HEALTHY'
                     ? 'text-emerald-300'
+                    : worker.state === 'STANDBY'
+                      ? 'text-sky-300'
                     : worker.state === 'DEGRADED' || worker.state === 'DISABLED'
                       ? 'text-amber-200'
                       : 'text-slate-300';
