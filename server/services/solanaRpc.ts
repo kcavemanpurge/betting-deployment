@@ -190,11 +190,21 @@ export async function sendRawTransaction(
   if (!rawTransaction.length || rawTransaction.toString('base64') !== rawTransactionBase64) {
     throw new Error('The signed Solana transaction is not valid base64.');
   }
-  return connection.sendRawTransaction(rawTransaction, {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-    maxRetries: 3
-  });
+  try {
+    return await connection.sendRawTransaction(rawTransaction, {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+      maxRetries: 3
+    });
+  } catch (error) {
+    if (error instanceof SendTransactionError && error.logs?.length) {
+      throw new Error(
+        `Solana preflight/send failed: ${error.logs.join(' | ')}`,
+        { cause: error }
+      );
+    }
+    throw error;
+  }
 }
 
 export async function buildUsdtTransferTransaction(options: {

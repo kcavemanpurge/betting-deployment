@@ -31,6 +31,14 @@ Configure runtime entries in **Render Dashboard → sovereign-bet-api → Enviro
 | `AVIATOR_TICK_INTERVAL_MS` | Optional; defaults to `250` ms | Positive integer milliseconds; example `250` | Render service Environment or local `.env` | `server/aviatorWorker.ts` |
 | `AVIATOR_MAX_MULTIPLIER` | Optional; defaults to `100` in code; values are capped at `1000` | Positive number; example `100` | Render service Environment or local `.env` | `server/aviatorWorker.ts` |
 
+### Solana withdrawal dispatch diagnostics
+
+The withdrawal worker initializes the RPC connection and fee-payer signer only when an approved withdrawal is queued. Missing or invalid settings therefore do not prevent API startup and may not appear in worker health until dispatch is attempted. While a request remains in `APPROVED_PENDING_DISPATCH`, `SIGNED`, or `BROADCAST`, the worker retries on a 15-second interval. Each failed cycle increments the dispatch worker's consecutive-failure count.
+
+The database/API `dispatch_error` remains intentionally generic. Render application logs emit a structured `[WITHDRAWAL] Solana dispatch failure.` entry with the withdrawal ID, queued status, operation phase, and sanitized error/cause chain. RPC URLs and configured secret values are redacted. Search those application logs for the entry matching the failure timestamp; do not put signer secrets or full RPC URLs in support messages.
+
+`SOLANA_FEE_PAYER_SECRET_KEY` is the transfer authority and fee payer; it must derive the public key in `SOLANA_FEE_PAYER_PUBLIC_KEY` when that optional check is configured. Its Mainnet USDT associated token account must hold the withdrawal amount, and the wallet must hold enough SOL for fees and, when needed, recipient token-account rent. `SOLANA_USDT_MINT` defaults to the official Mainnet USDT mint when unset, but any configured override must exactly match it.
+
 ## Browser configuration generation
 
 These settings are read by `scripts/configure-public.mjs` when running `npm run config:public`. Configure them in the shell or private `.env` used for the Firebase Hosting build/deploy. They are **not all declared in `render.yaml`**. Firebase Web SDK values are browser-visible configuration, not service-account credentials; they are still omitted here.

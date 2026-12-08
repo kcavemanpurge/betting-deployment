@@ -54,6 +54,78 @@ export interface SolanaWithdrawalAdapter {
   confirmTransaction(transaction: SignedWithdrawalTransaction): Promise<SolanaTransactionStatus>;
 }
 
+class WithdrawalDispatchFailure extends Error {
+  constructor(readonly phase: string, cause: unknown) {
+    super(`Withdrawal dispatch failed during ${phase}.`, { cause });
+    this.name = 'WithdrawalDispatchFailure';
+  }
+}
+
+async function atDispatchPhase<T>(
+  phase: string,
+  operation: () => T | Promise<T>
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw new WithdrawalDispatchFailure(phase, error);
+  }
+}
+
+function redactDispatchErrorMessage(message: string): string {
+  let redacted = message;
+  for (const key of [
+    'SOLANA_FEE_PAYER_SECRET_KEY',
+    'SOLANA_RPC_URL',
+    'DATABASE_URL',
+    'KYC_ENCRYPTION_KEY',
+    'VAPID_PRIVATE_KEY'
+  ]) {
+    const secret = process.env[key]?.trim();
+    if (secret) redacted = redacted.split(secret).join('[REDACTED]');
+  }
+  return redacted
+    .replace(/\bhttps?:\/\/[^\s"'<>]+/gi, '[REDACTED_URL]')
+    .replace(
+      /\b((?:api[-_]?key|token|secret|password|authorization)\s*[:=]\s*)[^\s,;]+/gi,
+      '$1[REDACTED]'
+    )
+    .slice(0, 1000);
+}
+
+function dispatchErrorChain(error: unknown): Array<{ type: string; message: string }> {
+  const chain: Array<{ type: string; message: string }> = [];
+  let current = error;
+  for (let depth = 0; depth < 4 && current !== undefined && current !== null; depth += 1) {
+    if (current instanceof Error) {
+      chain.push({
+        type: current.name,
+        message: redactDispatchErrorMessage(current.message)
+      });
+      current = current.cause;
+    } else {
+      chain.push({
+        type: 'UnknownError',
+        message: redactDispatchErrorMessage(String(current))
+      });
+      break;
+    }
+  }
+  return chain;
+}
+
+function logDispatchFailure(
+  error: unknown,
+  context: { withdrawalId?: string; queuedStatus?: string; phase?: string } = {}
+): void {
+  const failure = error instanceof WithdrawalDispatchFailure ? error : null;
+  console.error('[WITHDRAWAL] Solana dispatch failure.', {
+    ...context,
+    phase: failure?.phase ?? context.phase ?? 'dispatcher_cycle',
+    errors: dispatchErrorChain(error)
+  });
+}
+
 export function createSolanaWithdrawalAdapter(
   connection: Connection = createSolanaConnection(),
   feePayer: Keypair = loadSolanaKeypair()
@@ -247,59 +319,117 @@ async function processWithdrawal(
   job: WithdrawalJob,
   adapter: SolanaWithdrawalAdapter
 ): Promise<void> {
-  if (job.token_mint !== configuredUsdtMint()) {
-    await recordRetryableError(client, job.withdrawal_id);
-    throw new Error('The queued withdrawal does not use the official Mainnet USDT mint.');
+  const expectedMint = await atDispatchPhase(
+    'validate configured USDT mint',
+    configuredUsdtMint
+  );
+  if (job.token_mint !== expectedMint) {
+    throw new WithdrawalDispatchFailure(
+      'validate queued USDT mint',
+      new Error('The queued withdrawal does not use the official Mainnet USDT mint.')
+    );
   }
 
   let transaction = storedTransaction(job);
   if (transaction) {
-    const status = await adapter.getSignatureStatus(transaction.signature);
+    const stored = transaction;
+    const status = await atDispatchPhase(
+      'check stored transaction signature',
+      () => adapter.getSignatureStatus(stored.signature)
+    );
     if (status === 'CONFIRMED') {
-      await markConfirmed(client, job.withdrawal_id, transaction.signature);
+      await atDispatchPhase(
+        'persist existing transaction confirmation',
+        () => markConfirmed(client, job.withdrawal_id, stored.signature)
+      );
       return;
     }
     if (status === 'FAILED') {
-      await markFailedAndRefund(pool, job.withdrawal_id, transaction.signature);
+      await atDispatchPhase(
+        'record failed transaction and refund',
+        () => markFailedAndRefund(pool, job.withdrawal_id, stored.signature)
+      );
       return;
     }
     if (status === 'NOT_FOUND' &&
-        await adapter.getBlockHeight() > transaction.lastValidBlockHeight) {
+        await atDispatchPhase('check transaction blockhash expiry', adapter.getBlockHeight) >
+          stored.lastValidBlockHeight) {
       transaction = null;
     }
   }
 
   if (!transaction) {
-    transaction = await adapter.signUsdtTransfer({
-      destinationAddress: job.destination_address,
-      mintAddress: job.token_mint,
-      amountTokenUnits: BigInt(job.amount_units) * 100n,
-      dispatchNonce: job.dispatch_nonce
-    });
-    await saveSignedTransaction(client, job, transaction);
+    const signedTransaction = await atDispatchPhase(
+      'build and sign USDT transfer',
+      () => adapter.signUsdtTransfer({
+        destinationAddress: job.destination_address,
+        mintAddress: job.token_mint,
+        amountTokenUnits: BigInt(job.amount_units) * 100n,
+        dispatchNonce: job.dispatch_nonce
+      })
+    );
+    transaction = signedTransaction;
+    await atDispatchPhase(
+      'persist signed USDT transfer',
+      () => saveSignedTransaction(client, job, signedTransaction)
+    );
   }
 
-  const observedStatus = await adapter.getSignatureStatus(transaction.signature);
+  if (!transaction) {
+    throw new WithdrawalDispatchFailure(
+      'load signed transaction',
+      new Error('The withdrawal has no transaction to dispatch.')
+    );
+  }
+  const activeTransaction = transaction;
+  const observedStatus = await atDispatchPhase(
+    'check signed transaction status',
+    () => adapter.getSignatureStatus(activeTransaction.signature)
+  );
   if (observedStatus === 'CONFIRMED') {
-    await markConfirmed(client, job.withdrawal_id, transaction.signature);
+    await atDispatchPhase(
+      'persist transaction confirmation',
+      () => markConfirmed(client, job.withdrawal_id, activeTransaction.signature)
+    );
     return;
   }
   if (observedStatus === 'FAILED') {
-    await markFailedAndRefund(pool, job.withdrawal_id, transaction.signature);
+    await atDispatchPhase(
+      'record failed transaction and refund',
+      () => markFailedAndRefund(pool, job.withdrawal_id, activeTransaction.signature)
+    );
     return;
   }
 
-  const broadcastSignature = await adapter.sendRawTransaction(transaction.rawTransactionBase64);
-  if (broadcastSignature !== transaction.signature) {
-    throw new Error('Solana RPC returned a signature that differs from the signed transaction.');
+  const broadcastSignature = await atDispatchPhase(
+    'broadcast signed transaction',
+    () => adapter.sendRawTransaction(activeTransaction.rawTransactionBase64)
+  );
+  if (broadcastSignature !== activeTransaction.signature) {
+    throw new WithdrawalDispatchFailure(
+      'verify broadcast signature',
+      new Error('Solana RPC returned a signature that differs from the signed transaction.')
+    );
   }
-  await markBroadcast(client, job, broadcastSignature);
+  await atDispatchPhase(
+    'persist broadcast status',
+    () => markBroadcast(client, job, broadcastSignature)
+  );
 
-  const confirmation = await adapter.confirmTransaction(transaction);
+  const confirmation = await atDispatchPhase(
+    'confirm broadcast transaction',
+    () => adapter.confirmTransaction(activeTransaction)
+  );
   if (confirmation === 'CONFIRMED') {
-    await markConfirmed(client, job.withdrawal_id, transaction.signature);
+    await atDispatchPhase(
+      'persist transaction confirmation',
+      () => markConfirmed(client, job.withdrawal_id, activeTransaction.signature)
+    );
   } else if (confirmation === 'FAILED') {
-    await markFailedAndRefund(pool, job.withdrawal_id, transaction.signature);
+    await atDispatchPhase(
+      'record failed transaction and refund',
+      () => markFailedAndRefund(pool, job.withdrawal_id, activeTransaction.signature)
+    );
   }
 }
 
@@ -317,7 +447,7 @@ export async function processApprovedSolanaWithdrawals(
     lockAcquired = lock.rows[0]?.locked === true;
     if (!lockAcquired) return 0;
 
-    await adapter.assertMainnet();
+    await atDispatchPhase('verify Solana Mainnet RPC', adapter.assertMainnet);
     const queue = await client.query<WithdrawalJob>(
       `SELECT withdrawal_id, user_id, amount_units, destination_address, token_mint,
               dispatch_nonce, status, dispatch_transaction, dispatch_signature,
@@ -335,8 +465,22 @@ export async function processApprovedSolanaWithdrawals(
         await processWithdrawal(pool, client, job, adapter);
       } catch (error) {
         cycleError = error;
-        await recordRetryableError(client, job.withdrawal_id);
-        console.error(`[WITHDRAWAL] Solana dispatch remains pending for ${job.withdrawal_id}.`);
+        logDispatchFailure(error, {
+          withdrawalId: job.withdrawal_id,
+          queuedStatus: job.status
+        });
+        try {
+          await atDispatchPhase(
+            'persist retryable dispatch state',
+            () => recordRetryableError(client, job.withdrawal_id)
+          );
+        } catch (recordError) {
+          logDispatchFailure(recordError, {
+            withdrawalId: job.withdrawal_id,
+            queuedStatus: job.status
+          });
+          cycleError = recordError;
+        }
       }
     }
     if (cycleError) workerHealth.failure('withdrawal-dispatch', cycleError);
@@ -374,14 +518,15 @@ export async function runSolanaWithdrawalLoop(pool: Pool, signal: AbortSignal): 
          ) AS has_pending`
       );
       if (pending.rows[0]?.has_pending) {
-        await processApprovedSolanaWithdrawals(pool, createSolanaWithdrawalAdapter());
+        const adapter = await atDispatchPhase(
+          'initialize Solana RPC connection and fee-payer signer',
+          createSolanaWithdrawalAdapter
+        );
+        await processApprovedSolanaWithdrawals(pool, adapter);
       } else workerHealth.success('withdrawal-dispatch');
     } catch (error) {
       workerHealth.failure('withdrawal-dispatch', error);
-      console.error(
-        '[WITHDRAWAL] Solana dispatcher cycle failed.',
-        error instanceof Error ? error.name : 'UnknownError'
-      );
+      logDispatchFailure(error);
     }
     await waitForNextCycle(signal);
   }

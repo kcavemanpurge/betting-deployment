@@ -118,6 +118,39 @@ test('a mismatched RPC signature is not marked broadcast or confirmed', async ()
   assert.ok(statements.some((sql) => sql.includes('dispatch_error')));
 });
 
+test('dispatch failures log the sanitized cause and keep database errors generic', async () => {
+  const { pool, statements } = createPoolAndStatements();
+  const adapter = createAdapter('signature-1');
+  adapter.signUsdtTransfer = async () => {
+    throw new Error(
+      'RPC request failed at https://rpc.example.test/v1?api-key=test-secret',
+      { cause: new Error('fee payer has insufficient SOL') }
+    );
+  };
+  const previousSecret = process.env.SOLANA_FEE_PAYER_SECRET_KEY;
+  process.env.SOLANA_FEE_PAYER_SECRET_KEY = 'test-secret';
+  const errors: unknown[][] = [];
+  const originalConsoleError = console.error;
+  console.error = (...args: unknown[]) => errors.push(args);
+
+  try {
+    await processApprovedSolanaWithdrawals(pool, adapter);
+  } finally {
+    console.error = originalConsoleError;
+    if (previousSecret === undefined) delete process.env.SOLANA_FEE_PAYER_SECRET_KEY;
+    else process.env.SOLANA_FEE_PAYER_SECRET_KEY = previousSecret;
+  }
+
+  const logged = JSON.stringify(errors);
+  assert.match(logged, /withdrawal-1/);
+  assert.match(logged, /build and sign USDT transfer/);
+  assert.match(logged, /fee payer has insufficient SOL/);
+  assert.doesNotMatch(logged, /test-secret|rpc\.example\.test/);
+  assert.ok(statements.some((sql) =>
+    sql.includes('Solana dispatch is pending; the signed transaction will be retried.')
+  ));
+});
+
 test('an on-chain failure marks the withdrawal failed and refunds its reserved balance', async () => {
   const { pool, statements } = createPoolAndStatements();
   const adapter = createAdapter('signature-1');

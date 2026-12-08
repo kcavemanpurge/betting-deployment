@@ -8,7 +8,14 @@ import {
   TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync
 } from '@solana/spl-token';
-import { Keypair, PublicKey, SystemProgram, Transaction, type Connection } from '@solana/web3.js';
+import {
+  Keypair,
+  PublicKey,
+  SendTransactionError,
+  SystemProgram,
+  Transaction,
+  type Connection
+} from '@solana/web3.js';
 import {
   buildUsdtTransferTransaction,
   checkSolanaFeePayerStatus,
@@ -154,6 +161,17 @@ test('signed transaction broadcast validates base64 and returns the RPC signatur
       throw new Error('RPC must not be called for invalid base64.');
     }
   }, 'not base64!'), /not valid base64/);
+
+  await assert.rejects(sendRawTransaction({
+    async sendRawTransaction() {
+      throw new SendTransactionError({
+        action: 'send',
+        signature: 'signature',
+        transactionMessage: 'compiled transaction',
+        logs: ['Program failed: insufficient funds']
+      });
+    }
+  }, expectedTransaction.toString('base64')), /insufficient funds/);
 });
 
 test('USDT transfer builder emits checked transfer, recipient ATA creation, and nonce memo', async () => {
