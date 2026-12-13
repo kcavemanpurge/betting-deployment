@@ -1,0 +1,116 @@
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+-- 1. Account & Bucket Definitions
+CREATE TYPE account_owner_type AS ENUM ('USER', 'SYSTEM');
+
+CREATE TYPE wallet_bucket AS ENUM (
+    -- User liability buckets (Credit-positive)
+    'USER_CASH_DEPOSIT',     -- Real deposited principal (1x AML playthrough required)
+    'USER_PROMO_BONUS',      -- Promotional credits (subject to rollover & caps)
+    'USER_WITHDRAWABLE',     -- Cleared winnings eligible for payout
+    -- System / Clearing accounts
+    'SYS_FIAT_CLEARING',     -- Bank / Card / USSD / Mobile Money processor receivable
+    'SYS_CRYPTO_VAULT',      -- On-chain Solana / EVM / Tron hot/cold treasury
+    'SYS_GAME_ESCROW',       -- Active round / bet slip hold pool
+    'SYS_HOUSE_REVENUE',     -- Net GGR / house edge / forfeited bonus
+    'SYS_PROMO_EXPENSE',     -- Marketing grant contra-account
+    'SYS_FEE_EXPENSE'        -- Payment rail & network gas fees
+);
+
+CREATE TYPE tx_status AS ENUM ('PENDING', 'POSTED', 'FAILED', 'REVERSED');
+
+CREATE TABLE ledger_accounts (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_type      account_owner_type NOT NULL,
+    user_id         UUID NULL, -- NULL for SYSTEM accounts
+    bucket          wallet_bucket NOT NULL,
+    currency        VARCHAR(12) NOT NULL, -- e.g., 'NGN', 'USD', 'USDT_SOL', 'USDC_EVM'
+    balance_minor   BIGINT NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, bucket, currency),
+    CONSTRAINT chk_user_non_negative CHECK (
+        owner_type = 'SYSTEM' OR balance_minor >= 0
+    )
+);
+
+-- Seed system clearing accounts per currency (example for USDT_SOL & NGN)
+INSERT INTO ledger_accounts (owner_type, user_id, bucket, currency)
+SELECT 'SYSTEM', NULL, b.bucket, c.currency
+FROM (VALUES
+    ('SYS_FIAT_CLEARING'::wallet_bucket),
+    ('SYS_CRYPTO_VAULT'::wallet_bucket),
+    ('SYS_GAME_ESCROW'::wallet_bucket),
+    ('SYS_HOUSE_REVENUE'::wallet_bucket),
+    ('SYS_PROMO_EXPENSE'::wallet_bucket),
+    ('SYS_FEE_EXPENSE'::wallet_bucket)
+) AS b(bucket)
+CROSS JOIN (VALUES ('NGN'), ('USD'), ('USDT_SOL')) AS c(currency)
+ON CONFLICT DO NOTHING;
+
+-- 2. Immutable Journal Headers (Idempotency Anchor)
+CREATE TABLE ledger_transactions (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    idempotency_key  VARCHAR(160) NOT NULL UNIQUE, -- e.g. 'dep:paystack:ref_123' or 'bet:round_99:u_1'
+    tx_type          VARCHAR(40) NOT NULL,         -- 'DEPOSIT', 'WAGER_LOCK', 'WAGER_WIN', 'WAGER_LOSS', 'WITHDRAWAL_HOLD', 'REVERSAL'
+    currency         VARCHAR(12) NOT NULL,
+    status           tx_status NOT NULL DEFAULT 'POSTED',
+    rail             VARCHAR(32) NULL,             -- 'BANK_TRANSFER', 'CARD', 'USSD', 'SOLANA_USDT', 'EVM_USDC'
+    external_ref     VARCHAR(160) NULL,
+    reversal_of_id   UUID NULL REFERENCES ledger_transactions(id),
+    metadata         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 3. Double-Entry Postings (Signed minor units: Debits > 0, Credits < 0, SUM = 0)
+CREATE TABLE ledger_postings (
+    id              BIGSERIAL PRIMARY KEY,
+    transaction_id  UUID NOT NULL REFERENCES ledger_transactions(id) ON DELETE RESTRICT,
+    account_id      UUID NOT NULL REFERENCES ledger_accounts(id) ON DELETE RESTRICT,
+    currency        VARCHAR(12) NOT NULL,
+    signed_amount   BIGINT NOT NULL CHECK (signed_amount <> 0),
+    direction       VARCHAR(6) GENERATED ALWAYS AS (
+        CASE WHEN signed_amount > 0 THEN 'DEBIT' ELSE 'CREDIT' END
+    ) STORED,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_postings_tx_id ON ledger_postings(transaction_id);
+CREATE INDEX idx_postings_account_id ON ledger_postings(account_id);
+
+-- 4. Database-Level Zero-Sum Enforcement at Transaction Commit
+CREATE OR REPLACE FUNCTION verify_balanced_journal() RETURNS TRIGGER AS $$
+DECLARE
+    net_sum BIGINT;
+    leg_count INT;
+BEGIN
+    SELECT COALESCE(SUM(signed_amount), 0), COUNT(*)
+      INTO net_sum, leg_count
+      FROM ledger_postings
+     WHERE transaction_id = COALESCE(NEW.transaction_id, OLD.transaction_id);
+
+    IF leg_count < 2 OR net_sum <> 0 THEN
+        RAISE EXCEPTION 'Unbalanced ledger transaction % (legs=%, sum=%)',
+            COALESCE(NEW.transaction_id, OLD.transaction_id), leg_count, net_sum;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_enforce_zero_sum
+AFTER INSERT OR UPDATE OR DELETE ON ledger_postings
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION verify_balanced_journal();
+
+-- 5. AML Playthrough & Bonus Rollover Tracker
+CREATE TABLE wagering_requirements (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id           UUID NOT NULL,
+    currency          VARCHAR(12) NOT NULL,
+    source_tx_id      UUID NOT NULL REFERENCES ledger_transactions(id),
+    bucket            wallet_bucket NOT NULL, -- 'USER_CASH_DEPOSIT' (1x AML) or 'USER_PROMO_BONUS' (10x)
+    required_minor    BIGINT NOT NULL CHECK (required_minor > 0),
+    wagered_minor     BIGINT NOT NULL DEFAULT 0,
+    max_cashout_minor BIGINT NULL, -- NULL for real cash deposits; capped for promo grants
+    status            VARCHAR(20) NOT NULL DEFAULT 'ACTIVE', -- 'ACTIVE', 'COMPLETED', 'FORFEITED'
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
